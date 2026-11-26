@@ -303,6 +303,19 @@ const mt = [
 ];
 eq('manual entry and bank email are paired', L.findMatches_(mt).map((p) => p.manual.id + '>' + p.email.id), ['m1>e1']);
 eq('different accounts or far apart times are not paired', L.dropMatchedManual_(mt).map((t) => t.id), ['e1', 'm2', 'e2', 'm3', 'e3']);
+// A same-day-pay card charge typed on the bank account that pays the card is still one purchase
+const pnc = [
+  T({ id: 'mk', source: 'manual', status: 'confirmed', idr_amount: 70500, account: 'Bank A', payee: 'Corner Coffee', category: 'Eating out', who: 'AJ', memo: 'with team', timestamp: '2026-11-18T14:32:00+07:00' }),
+  T({ id: 'ek', source: 'email', status: 'auto', idr_amount: 70500, account: 'Card A', payee: 'CORNERCOFFE', flags: 'pay_now', timestamp: '2026-11-18T14:31:00+07:00' }),
+  T({ id: 'mx', source: 'manual', status: 'confirmed', idr_amount: 50000, account: 'Bank A', timestamp: '2026-11-18T15:00:00+07:00' }),
+  T({ id: 'ex', source: 'email', status: 'auto', idr_amount: 50000, account: 'Card B', timestamp: '2026-11-18T15:01:00+07:00' })
+];
+eq('typed on the paying bank, charged on a pay-now card: paired', L.findMatches_(pnc).map((p) => p.manual.id + '>' + p.email.id), ['mk>ek']);
+const pnLive = L.dropMatchedManual_(pnc);
+eq('the typed copy is hidden, other cards still need the same account', pnLive.map((t) => t.id), ['ek', 'mx', 'ex']);
+eq('the bank email shows what was typed until the merge is saved', [pnLive[0].category, pnLive[0].payee, pnLive[0].memo, pnLive[0].status, pnLive[0].account], ['Eating out', 'Corner Coffee', 'with team', 'confirmed', 'Card A']);
+eq('a matched email with a category leaves Review', L.reviewItems(pnLive).filter((i) => i.kind === 'confirm').map((i) => i.t.id), ['ex']);
+eq('the raw rows are not changed', [pnc[1].category, pnc[1].status], ['', 'auto']);
 const twice = L.computeHome(Object.assign({}, base, { today: '2026-11-08', txns: [mt[0], mt[1]] }));
 eq('a matched purchase is counted once', twice.spentToday, 214830);
 const pay = L.payeeSummary_([T({ payee: 'Sate Tegal', idr_amount: 50000, category: 'Eating out', timestamp: '2026-11-02T12:00:00+07:00' }), T({ payee: 'SATE TEGAL', idr_amount: 60000, category: '', timestamp: '2026-11-03T12:00:00+07:00' })], [{ match_text: 'sate tegal', category: 'Eating out', auto_confirm: 'Y' }]);

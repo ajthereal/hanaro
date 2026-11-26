@@ -288,7 +288,8 @@ function findMatches_(txns) {
       if (used[e.id] || !MATCH_KINDS_[m.txn_type][e.txn_type]) return;
       var rel = num_(m.idr_amount) > 0 ? Math.abs(num_(e.idr_amount) - num_(m.idr_amount)) / num_(m.idr_amount) : 1;
       if (num_(e.idr_amount) !== num_(m.idr_amount) && !(foreign && rel <= 0.12)) return;
-      if (m.account && e.account && m.account !== e.account) return;
+      // A card that is paid the same day (pay_now) is usually typed on the bank account that pays it, so that pair may differ.
+      if (m.account && e.account && m.account !== e.account && !(e.txn_type === 'purchase' && flagsOf_(e).indexOf('pay_now') !== -1 && m.txn_type === 'purchase')) return;
       var em_ = Date.parse(e.timestamp), diff = em_ - mm;
       if (only) { if (em_ < dayStart || em_ >= dayStart + 24 * H) return; diff = em_ - (dayStart + 12 * H); }
       else if (blank) { if (diff < -6 * H || diff > 1 * H) return; }
@@ -316,11 +317,24 @@ function heldFrom_(rows) {
   return { total: total, byType: byType };
 }
 
-/** Hides manual entries that already have a bank email, so nothing is counted twice before the merge is saved. */
+/**
+ * Hides manual entries that already have a bank email, so nothing is counted twice before the merge is saved.
+ * Until the server merges them, the bank email shows what was typed (category, payee, memo, who), the same way the
+ * merge will write it, so a matched entry never sits in Review as unsorted.
+ */
 function dropMatchedManual_(txns) {
-  var gone = {};
-  findMatches_(txns).forEach(function (p) { gone[p.manual.id] = true; });
-  return txns.filter(function (t) { return !gone[t.id]; });
+  var gone = {}, take = {};
+  findMatches_(txns).forEach(function (p) { gone[p.manual.id] = true; take[p.email.id] = p.manual; });
+  return txns.filter(function (t) { return !gone[t.id]; }).map(function (t) {
+    var m = take[t.id];
+    if (!m) return t;
+    var o = {}; Object.keys(t).forEach(function (k) { o[k] = t[k]; });
+    ['category', 'category_group', 'bucket', 'payee', 'who', 'memo', 'entity', 'receipt_drive_id'].forEach(function (k) { if (m[k]) o[k] = m[k]; });
+    if (m.txn_type === 'purchase' && o.txn_type === 'transfer') o.txn_type = 'purchase';
+    if (o.category || o.txn_type === 'payment') o.status = 'confirmed';
+    o.flags = flagsOf_(o).concat(['matched']).join(',');
+    return o;
+  });
 }
 
 /** One row per place: how often, how much, and what category it usually gets. */
