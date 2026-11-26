@@ -165,10 +165,11 @@ function parseBcaJournal(msg) {
     t.memo = 'Card bill ' + bill + ', remaining after payment ' + left;
     t.card_remaining_bill = left;
   } else if (f['transfer type']) {
+    // A transfer to a person, or a payment to a BCA Virtual Account (shops, wallets, card bills), which has a bill total instead.
     t.txn_type = 'transfer';
-    t.idr_amount = parseIdr(f['transfer amount']);
-    t.payee = f['beneficiary name'] || '';
-    t.memo = f['remarks'] || '';
+    t.idr_amount = parseIdr(f['transfer amount'] || f['total payment'] || f['bill total']);
+    t.payee = f['beneficiary name'] || f['company/product name'] || f['name'] || '';
+    t.memo = f['remarks'] || f['description'] || '';
   } else {
     // Other journal types (Fleet Top Up, bill payments...). Take any amount-like field.
     t.payee = kind;
@@ -251,6 +252,57 @@ function toWib(iso) {
     pad2(w.getUTCHours()) + ':' + pad2(w.getUTCMinutes()) + ':' + pad2(w.getUTCSeconds()) + '+07:00';
 }
 
+/* ---------- UOB (UOB TMRW / Internet Banking) ---------- */
+var MON3 = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8, sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12 };
+
+/** "09:40AM 10-Nov-2026" -> WIB timestamp, or null. */
+function parseUobTime_(s) {
+  var m = String(s || '').match(/(\d{1,2}):(\d{2})\s*([AP]M)?\s+(\d{1,2})-([A-Za-z]{3})-(\d{4})/i);
+  if (!m) return null;
+  var h = parseInt(m[1], 10), mon = MON3[m[5].toLowerCase()];
+  if (!mon) return null;
+  if (m[3]) { var pm = /pm/i.test(m[3]); if (h === 12) h = pm ? 12 : 0; else if (pm) h += 12; }
+  return m[6] + '-' + pad2(mon) + '-' + pad2(parseInt(m[4], 10)) + 'T' + pad2(h) + ':' + m[2] + ':00+07:00';
+}
+
+/** UOB bill payment or purchase from a UOB account. Paying a UOB card is a card payment, anything else a purchase. */
+function parseUobBill(msg) {
+  var text = htmlToText(msg.html) || msg.plain || '';
+  var f = extractFields(text);
+  var tm = text.match(/Jam\s*,\s*Tanggal\s*:\s*([^\n|]+)/i);
+  var when = tm ? parseUobTime_(tm[1]) : null;
+  var amt = parseIdr(f['jumlah']);
+  if (!when || amt === null) return fail('uob_bill', 'Could not find the date or amount');
+  if (f['status transaksi'] && !/berhasil|success/i.test(f['status transaksi'])) return { status: 'ignored', reason: 'UOB payment that did not go through' };
+  var t = baseTxn(msg, 'UOB', 'uob_bill');
+  t.timestamp = when; t.date = when.slice(0, 10); t.idr_amount = amt;
+  t.account_last = last4(f['rekening pendebetan']);
+  t.bank_ref = f['nomor referensi transaksi/nomor resi'] || '';
+  var co = (f['nama perusahaan'] || '').trim();
+  if (/card|kartu/i.test(co) && /uob/i.test(co)) { t.txn_type = 'payment'; t.payee = 'UOB card payment'; }
+  else { t.payee = co || 'UOB payment'; }
+  t.memo = co;
+  return { status: 'parsed', txn: t };
+}
+
+/** UOB BI-FAST transfer sent. The email has the day only, so the send time is used (as with Jenius). */
+function parseUobTransferOut(msg) {
+  var text = htmlToText(msg.html) || msg.plain || '';
+  var f = extractFields(text);
+  var amt = parseIdr(f['jumlah']);
+  if (amt === null || !f['untuk']) return fail('uob_transfer', 'Could not find the amount or recipient');
+  var when = msg.dateIso ? toWib(msg.dateIso) : null;
+  if (!when) return fail('uob_transfer', 'No send time on the email');
+  var t = baseTxn(msg, 'UOB', 'uob_transfer');
+  t.txn_type = 'transfer'; t.idr_amount = amt; t.payee = f['untuk'];
+  t.timestamp = when; t.date = when.slice(0, 10);
+  t.account_last = last4(f['dari rekening bank']);
+  t.bank_ref = f['no. ref'] || f['no ref'] || '';
+  t.memo = [f['bank penerima'], f['keterangan']].filter(function (x) { return x; }).join(' · ');
+  t.flags.push('time_is_email_time');
+  return { status: 'parsed', txn: t };
+}
+
 /* ---------- Routing ---------- */
 var ROUTES = [
   { sender: /bca@bca\.co\.id/i, subject: /internet transaction journal/i, fn: parseBcaJournal, name: 'bca_journal' },
@@ -275,8 +327,11 @@ function parseEmail(msg) {
         return res;
       }
     }
-    // UOB has no verified parser yet: never guess, always send it to review.
     if (/@uob\.co\.id/i.test(from)) {
+      // "Permintaan ... sedang diproses" is the request; the money row comes from the "telah mengirim" email that follows it.
+      if (/pembayaran tagihan/i.test(subject)) { var ub = parseUobBill(msg); if (ub.status === 'parsed') ub.txn.dedupe_key = dedupeKey(ub.txn); return ub; }
+      if (/telah mengirim uang/i.test(subject)) { var ut = parseUobTransferOut(msg); if (ut.status === 'parsed') ut.txn.dedupe_key = dedupeKey(ut.txn); return ut; }
+      // Any other UOB money email has no verified parser yet: never guess, always send it to review.
       if (/pembayaran|pembelian|transaksi|transfer/i.test(subject) && !/penukaran|points|promo/i.test(subject)) {
         return fail('uob', 'UOB email format not learned yet. Please enter it by hand.');
       }
@@ -290,5 +345,5 @@ function parseEmail(msg) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseEmail: parseEmail, parseIdr: parseIdr, parseMoney_: parseMoney_, parseForeignAmount_: parseForeignAmount_, parseWib: parseWib, htmlToText: htmlToText, extractFields: extractFields, isKnownSender: isKnownSender, dedupeKey: dedupeKey, cleanMerchant_: cleanMerchant_ };
+  module.exports = { parseUobTime_: parseUobTime_, parseEmail: parseEmail, parseIdr: parseIdr, parseMoney_: parseMoney_, parseForeignAmount_: parseForeignAmount_, parseWib: parseWib, htmlToText: htmlToText, extractFields: extractFields, isKnownSender: isKnownSender, dedupeKey: dedupeKey, cleanMerchant_: cleanMerchant_ };
 }

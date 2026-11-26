@@ -115,6 +115,37 @@ eq('uob goes to review', r.status, 'failed');
 r = P.parseEmail({ from: 'notification@uob.co.id', subject: 'Informasi Penukaran UOB Points Kartu Kredit Anda', messageId: 'm10', html: '<p>x</p>' });
 eq('uob points ignored', r.status, 'ignored');
 
+// UOB plain-text emails (invented names, numbers and references)
+eq('uob time', P.parseUobTime_('09:40AM 10-Nov-2026'), '2026-11-10T09:40:00+07:00');
+eq('uob time pm', P.parseUobTime_('12:05PM 01-Dec-2026'), '2026-12-01T12:05:00+07:00');
+const uobBill = (co, status) => ['Transaksi Anda telah berhasil.', 'Jam,Tanggal : 09:40AM 10-Nov-2026', 'Nama Perusahaan : ' + co,
+  'Jumlah : IDR 1,234,567', 'Rekening Pendebetan : XXXXXX0042', 'Nomor Referensi Transaksi/Nomor Resi : REF-UOB-0001', 'Status Transaksi : ' + status].join('\n');
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Transaksi Pembayaran Tagihan atau Pembelian melalui Internet/Digital Banking UOB', messageId: 'u1', plain: uobBill('UOB SAMPLE CARD', 'Berhasil') });
+eq('uob card bill parsed', [r.status, r.txn && r.txn.txn_type, r.txn && r.txn.idr_amount, r.txn && r.txn.account_last, r.txn && r.txn.timestamp, r.txn && r.txn.bank_ref, r.txn && r.txn.payee],
+  ['parsed', 'payment', 1234567, '0042', '2026-11-10T09:40:00+07:00', 'REF-UOB-0001', 'UOB card payment']);
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Transaksi Pembayaran Tagihan atau Pembelian melalui Internet/Digital Banking UOB', messageId: 'u2', plain: uobBill('PLN SAMPLE', 'Berhasil') });
+eq('uob other bill is a purchase', [r.status, r.txn && r.txn.txn_type, r.txn && r.txn.payee], ['parsed', 'purchase', 'PLN SAMPLE']);
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Transaksi Pembayaran Tagihan atau Pembelian melalui Internet/Digital Banking UOB', messageId: 'u3', plain: uobBill('PLN SAMPLE', 'Gagal') });
+eq('uob failed payment ignored', r.status, 'ignored');
+const uobSent = ['Anda telah mengirim uang.', 'Jumlah : Rp 4,500,000', 'Untuk : SAMPLE PERSON', 'Bank Penerima : SAMPLE BANK',
+  'Dikirimkan pada : 13-Nov-2026', 'Dari rekening bank : XXXXXX0042', 'No. ref : REF-UOB-0002'].join('\n');
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Anda telah mengirim uang melalui BI-FAST', messageId: 'u4', dateIso: '2026-11-13T03:20:00Z', plain: uobSent });
+eq('uob bifast sent parsed', [r.status, r.txn && r.txn.txn_type, r.txn && r.txn.idr_amount, r.txn && r.txn.payee, r.txn && r.txn.timestamp, r.txn && r.txn.account_last, r.txn && r.txn.flags.indexOf('time_is_email_time') !== -1],
+  ['parsed', 'transfer', 4500000, 'SAMPLE PERSON', '2026-11-13T10:20:00+07:00', '0042', true]);
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Anda telah mengirim uang melalui BI-FAST', messageId: 'u5', dateIso: '2026-11-13T03:20:00Z', plain: 'nothing here' });
+eq('uob bifast unreadable goes to review', r.status, 'failed');
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Permintaan pengiriman uang melalui BI-FAST sedang diproses', messageId: 'u6', plain: uobSent });
+eq('uob request email ignored', r.status, 'ignored');
+r = P.parseEmail({ from: 'noreply_UOB@uob.co.id', subject: 'Anda telah menerima uang melalui BI-FAST', messageId: 'u7', plain: 'Jumlah : Rp 1,000.00' });
+eq('uob received ignored', r.status, 'ignored');
+
+// BCA journal: payment to a BCA Virtual Account has a bill total, not a transfer amount (invented)
+r = P.parseEmail({ from: 'bca@bca.co.id', subject: 'Internet Transaction Journal', messageId: 'va1',
+  html: tbl([['Status', 'Successful'], ['Transaction Date', '21 Nov 2026 10:15:00'], ['Transfer Type', 'Transfer to BCA Virtual Account'],
+    ['Source of Fund', '8105****99'], ['Company/Product Name', 'SAMPLE SHOP'], ['Name', 'SAMPLE BUYER'], ['Bill Total', 'IDR 1,005,000.00'],
+    ['Total Payment', 'IDR 1,005,000.00'], ['Reference No.', 'REF-VA-0001']]) });
+eq('bca va parsed', [r.status, r.txn && r.txn.txn_type, r.txn && r.txn.idr_amount, r.txn && r.txn.payee], ['parsed', 'transfer', 1005000, 'SAMPLE SHOP']);
+
 // --- Same message parsed twice gives the same dedupe key
 const a = P.parseEmail({ from: 'CREDITCARD.NOTIFICATION@cimbniaga.co.id', subject: '[RAHASIA] Konfirmasi Transaksi', messageId: 'x', html: tbl([['No. Kartu Kredit', '5289-19XX-XXXX-XX18'], ['Jumlah Transaksi', '1,000.00 IDR'], ['Tanggal/Waktu Transaksi', '2026-10-30/23:33:12'], ['Nama Merchant', 'A']]) });
 const b = P.parseEmail({ from: 'CREDITCARD.NOTIFICATION@cimbniaga.co.id', subject: '[RAHASIA] Konfirmasi Transaksi', messageId: 'y', html: tbl([['No. Kartu Kredit', '5289-19XX-XXXX-XX18'], ['Jumlah Transaksi', '1,000.00 IDR'], ['Tanggal/Waktu Transaksi', '2026-10-30/23:33:12'], ['Nama Merchant', 'A']]) });
