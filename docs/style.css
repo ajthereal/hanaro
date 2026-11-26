@@ -363,3 +363,6 @@ button.card.tap .chev{position:static;font-size:22px;color:var(--muted)}
 .txr:last-child{border-bottom:0}.txr .s{display:block;font-size:12px;color:var(--muted)}
 .wealth .big .n{font-size:48px}.wealth .big .n.neg{color:var(--warn)}
 .irow .top b{white-space:nowrap}.irow .top>span{min-width:0}
+
+/* One-tap sorting: the line under a suggested category */
+.sugnote{margin-top:6px;font-size:12px;color:#3F8F86}

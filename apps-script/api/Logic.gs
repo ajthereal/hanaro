@@ -303,6 +303,44 @@ function findMatches_(txns) {
   return pairs;
 }
 
+/** Payee words with every space and sign taken out, so "AMINGCOFFEE" and "Aming Coffee" are the same place. */
+function squash_(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+
+/** Payees that say nothing about what was bought, so no category is suggested for them. */
+var VAGUE_PAYEES_ = { qrispayment: 1, qris: 1, bcacardpayment: 1, payment: 1, transfer: 1 };
+
+/**
+ * The category a bank email most likely has, so Review can sort it with one tap.
+ *  1. What the same place got before in Hanaro (the category it had most often).
+ *  2. A place from the YNAB history or a learned rule whose name is inside the payee (the longest one wins).
+ * A transfer gets a suggestion only when every earlier transfer to that name had the same category.
+ * hints: [{ p: place, c: category }]. ok: { categoryName: true } of categories still in use (optional).
+ * Returns { category, group, from: 'history' | 'place' } or null. It never saves anything.
+ */
+function suggestCategory_(t, txns, hints, ok) {
+  var key = squash_(t && t.payee);
+  if (!t || key.length < 4 || VAGUE_PAYEES_[key] || (t.txn_type !== 'purchase' && t.txn_type !== 'transfer')) return null;
+  function usable(c) { return !!c && c !== 'Income' && (!ok || ok[c]); }
+  function same(k) { return k === key || (Math.min(k.length, key.length) >= 6 && (k.indexOf(key) === 0 || key.indexOf(k) === 0)); }
+  var count = {}, group = {}, n = 0;
+  (txns || []).forEach(function (x) {
+    if (x.id === t.id || (x.status !== 'confirmed' && x.status !== 'auto') || x.txn_type !== t.txn_type || !usable(x.category)) return;
+    if (!same(squash_(x.payee))) return;
+    count[x.category] = (count[x.category] || 0) + 1; n++;
+    if (x.category_group) group[x.category] = x.category_group;
+  });
+  var top = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0];
+  if (top && (t.txn_type === 'purchase' || (n >= 2 && count[top] === n))) return { category: top, group: group[top] || '', from: 'history' };
+  if (t.txn_type !== 'purchase') return null;
+  var best = null, bestLen = 0;
+  (hints || []).forEach(function (h) {
+    var hk = squash_(h.p);
+    if (hk.length < 5 || !usable(h.c) || VAGUE_PAYEES_[hk]) return;
+    if ((key.indexOf(hk) !== -1 || (key.length >= 6 && hk.indexOf(key) === 0)) && hk.length > bestLen) { best = { category: h.c, group: '', from: 'place' }; bestLen = hk.length; }
+  });
+  return best;
+}
+
 /** Money held for other people, from rows with txn_type, status, category and idr_amount. */
 function heldFrom_(rows) {
   var heldBy = {}, total = 0;
@@ -721,5 +759,5 @@ function accountsReport_(a) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { byOf_: byOf_, isBusiness_: isBusiness_, billsFromPlan_: billsFromPlan_, historyCore_: historyCore_, computePlan_: computePlan_, monthCompare_: monthCompare_, planLatest_: planLatest_, findMatches_: findMatches_, dropMatchedManual_: dropMatchedManual_, payeeSummary_: payeeSummary_, eveningText_: eveningText_, spendTotals_: spendTotals_, weekStart_: weekStart_, computeHome: computeHome, reviewItems: reviewItems, settledPayNow: settledPayNow, bucketForCategory: bucketForCategory, ruleKey: ruleKey, nextDue_: nextDue_, dayOf_: dayOf_, heldFrom_: heldFrom_, spendingReport_: spendingReport_, accountsReport_: accountsReport_, bankDay_: bankDay_, rate_: rate_, firstOfNextMonth_: firstOfNextMonth_ };
+  module.exports = { suggestCategory_: suggestCategory_, squash_: squash_, byOf_: byOf_, isBusiness_: isBusiness_, billsFromPlan_: billsFromPlan_, historyCore_: historyCore_, computePlan_: computePlan_, monthCompare_: monthCompare_, planLatest_: planLatest_, findMatches_: findMatches_, dropMatchedManual_: dropMatchedManual_, payeeSummary_: payeeSummary_, eveningText_: eveningText_, spendTotals_: spendTotals_, weekStart_: weekStart_, computeHome: computeHome, reviewItems: reviewItems, settledPayNow: settledPayNow, bucketForCategory: bucketForCategory, ruleKey: ruleKey, nextDue_: nextDue_, dayOf_: dayOf_, heldFrom_: heldFrom_, spendingReport_: spendingReport_, accountsReport_: accountsReport_, bankDay_: bankDay_, rate_: rate_, firstOfNextMonth_: firstOfNextMonth_ };
 }

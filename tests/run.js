@@ -316,6 +316,25 @@ eq('the typed copy is hidden, other cards still need the same account', pnLive.m
 eq('the bank email shows what was typed until the merge is saved', [pnLive[0].category, pnLive[0].payee, pnLive[0].memo, pnLive[0].status, pnLive[0].account], ['Eating out', 'Corner Coffee', 'with team', 'confirmed', 'Card A']);
 eq('a matched email with a category leaves Review', L.reviewItems(pnLive).filter((i) => i.kind === 'confirm').map((i) => i.t.id), ['ex']);
 eq('the raw rows are not changed', [pnc[1].category, pnc[1].status], ['', 'auto']);
+{
+// One-tap sorting: a suggested category for a bank email
+const hist = [
+  T({ id: 'h1', status: 'confirmed', payee: 'Corner Coffee', category: 'Eating out', category_group: 'Living' }),
+  T({ id: 'h2', status: 'confirmed', payee: 'CORNER COFFEE', category: 'Eating out' }),
+  T({ id: 'h3', status: 'confirmed', payee: 'Corner Coffee', category: 'Groceries' }),
+  T({ id: 'h4', status: 'confirmed', txn_type: 'transfer', payee: 'SOME SHOP PT', category: 'Customer order' }),
+  T({ id: 'h5', status: 'confirmed', txn_type: 'transfer', payee: 'SOME SHOP PT', category: 'Tickets' })
+];
+const places = [{ p: 'Tomoro Coffee', c: 'Eating out' }, { p: 'Grand Lucky', c: 'Groceries' }, { p: 'Grand Lucky Superstore', c: 'Household' }, { p: 'Old Place', c: 'Gone' }, { p: 'Ban', c: 'Eating out' }];
+const sug = (o, ok) => L.suggestCategory_(T(Object.assign({ id: 'x', source: 'email' }, o)), hist, places, ok);
+eq('same place before: its usual category', sug({ payee: 'CORNERCOFFE' }), { category: 'Eating out', group: 'Living', from: 'history' });
+eq('a place from the history whose name the bank cut short', sug({ payee: 'TOMOROCOFFE' }), { category: 'Eating out', group: '', from: 'place' });
+eq('the longest matching place wins', sug({ payee: 'GRAND LUCKY SUPERSTORE PURI' }), { category: 'Household', group: '', from: 'place' });
+eq('a vague payee gets nothing', sug({ payee: 'QRIS Payment' }), null);
+eq('a very short place name is not used', sug({ payee: 'BANDUNG BAKERY' }), null);
+eq('a category no longer in use is not suggested', sug({ payee: 'OLD PLACE 2' }, { 'Eating out': true }), null);
+eq('a transfer with mixed history gets nothing', sug({ txn_type: 'transfer', payee: 'SOME SHOP PT' }), null);
+}
 const twice = L.computeHome(Object.assign({}, base, { today: '2026-11-08', txns: [mt[0], mt[1]] }));
 eq('a matched purchase is counted once', twice.spentToday, 214830);
 const pay = L.payeeSummary_([T({ payee: 'Sate Tegal', idr_amount: 50000, category: 'Eating out', timestamp: '2026-11-02T12:00:00+07:00' }), T({ payee: 'SATE TEGAL', idr_amount: 60000, category: '', timestamp: '2026-11-03T12:00:00+07:00' })], [{ match_text: 'sate tegal', category: 'Eating out', auto_confirm: 'Y' }]);

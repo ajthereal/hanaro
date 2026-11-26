@@ -1024,12 +1024,14 @@
           b.setAttribute('data-val', name); b.setAttribute('data-grp', group || groupFor(name) || '');
           var fv = b.querySelector('.fv'); fv.textContent = name; fv.className = 'fv';
           var er = b.closest('.card').querySelector('[data-err]'); if (er) er.textContent = '';
+          var sn = b.closest('.card').querySelector('.sugnote'); if (sn) sn.hidden = true;
         } });
       });
     });
   }
   function repaintReview(v) { paintReview(v, snap('review').d); }
   function paintReview(v, data) {
+    loadHints(); // places from the YNAB history, for suggestions (once a day, in the background)
     ensureCats().then(function () {
       var items = data.items.filter(function (i) { return !state.later[i.txn.id]; });
       state.counts.review = items.length; renderNav(); var n = { all: items.length };
@@ -1043,6 +1045,9 @@
       var payNow = shown.filter(function (i) { return i.kind === 'pay_now'; });
       if (payNow.length >= 2 && state.filter === 'pay_now') html += '<div class="card"><span class="tag pay">PAY NOW</span><div class="item-top"><div class="p">' + payNow.length + ' card charges not paid yet</div><div class="a">' + rp(payNow.reduce(function (a, i) { return a + (i.txn.amount || 0); }, 0)) + '</div></div><div class="sub">If you already paid these in myBCA, clear them all at once.</div><div class="btnrow"><button class="primary small" data-bulk="paid">Mark all as paid</button></div></div>';
       var ready = shown.filter(function (i) { return i.kind === 'confirm' && i.txn.category; });
+      var sc = sugCtx(); state.sug = {};
+      shown.forEach(function (i) { if ((i.kind === 'confirm' || i.kind === 'pay_now') && !i.txn.category) { var sg = suggestFor(i.txn, sc); if (sg) state.sug[i.txn.id] = sg; } });
+      var withSug = shown.filter(function (i) { return i.kind === 'confirm' && state.sug[i.txn.id]; });
       var groups = {}, order = [];
       shown.forEach(function (i) {
         if (i.kind === 'confirm' && !i.txn.category && !state.notSame[i.txn.id]) { var k = payeeKey(i.txn.payee); if (k) { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(i); } }
@@ -1060,6 +1065,7 @@
       blocks.forEach(function (b, n) { b.n = n; });
       blocks.sort(function (a, b) { return b.ms - a.ms || a.n - b.n; });
       html += blocks.map(function (b) { return b.html; }).join('');
+      if (withSug.length >= 2) html = html.replace('<div class="chips">', '<div class="card sugall"><span class="tag new">ONE TAP</span><div class="item-top"><div class="p">' + withSug.length + ' have a suggested category</div></div><div class="sub">Check the suggestions on the cards below, then confirm them together. You can change any of them later in Activity.</div><div class="btnrow"><button class="primary small" data-bulk="sug">Confirm ' + withSug.length + '</button></div></div><div class="chips">');
       if (ready.length >= 2) html += '<div class="card"><span class="tag new">READY</span><div class="item-top"><div class="p">' + ready.length + ' already have a category</div></div><div class="sub">Looks right? Confirm them all in one tap.</div><div class="btnrow"><button class="primary small" data-bulk="ready">Confirm ' + ready.length + '</button></div></div>';
       v.innerHTML = html;
       wirePickBtns(v);
@@ -1071,6 +1077,25 @@
     });
   }
   function payeeKey(p) { return String(p || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40); }
+  /**
+   * One-tap sorting: the category a bank email most likely has, from what this place got before and from the YNAB history.
+   * Only shown on the card, so a tap on Confirm saves it. Nothing is saved without that tap.
+   */
+  function sugCtx() {
+    var ok = {}; (state.cats || []).forEach(function (c) { if (c.category && !c.held) ok[c.category] = true; });
+    var past = recentTxns().map(function (x) { return { id: x.id, txn_type: x.type, payee: x.payee, category: x.category, category_group: x.group, status: x.status }; });
+    return { ok: ok, past: past, hints: hints() };
+  }
+  function suggestFor(t, sc) {
+    if (!t || t.category || !window.HanaroCore || !window.HanaroCore.suggestCategory_) return null;
+    try {
+      var r = window.HanaroCore.suggestCategory_({ id: t.id, txn_type: t.type, payee: t.payee }, sc.past, sc.hints, sc.ok);
+      if (r && !r.group) r.group = groupFor(r.category) || '';
+      return r;
+    } catch (e) { return null; }
+  }
+  function sugAttrs(sg) { return sg ? ' data-sug-cat data-grp="' + esc(sg.group || '') + '"' : ''; }
+  function sugNote(sg) { return sg ? '<p class="note sugnote">Suggested from ' + (sg.from === 'history' ? 'what this place got before' : 'your YNAB history') + '. Tap Confirm if it is right.</p>' : ''; }
   function groupCard(k, list) {
     var total = list.reduce(function (a, i) { return a + (i.txn.amount || 0); }, 0);
     var same = list.every(function (i) { return i.txn.amount === list[0].txn.amount; });
@@ -1080,7 +1105,7 @@
     return '<div class="card" data-group="' + esc(k) + '"><span class="tag new">SAME PLACE</span><div class="item-top"><div class="p">' + esc(list[0].txn.payee) + ' · ' + list.length + ' times</div><div class="a">' + rp(total) + '</div></div>' +
       '<div class="sub">' + (same ? 'Same amount each time.' : 'Different amounts.') + ' Check them, then pick one category for all. Hanaro remembers it for next time. Tap Not here on any charge that was somewhere else.</div>' +
       '<div class="mlist">' + rowsHtml + '</div>' +
-      catBtn('', ' data-group-cat') + '<p class="err" data-err></p>' +
+      (function () { var sg = null; list.some(function (i) { sg = state.sug && state.sug[i.txn.id]; return !!sg; }); return catBtn(sg ? sg.category : '', ' data-group-cat' + sugAttrs(sg)) + sugNote(sg); })() + '<p class="err" data-err></p>' +
       '<div class="btnrow"><button class="primary small" data-group-go="' + esc(k) + '">Confirm all ' + list.length + '</button></div></div>';
   }
   /**
@@ -1133,6 +1158,26 @@
         applyMany(list, function (i) { return { action: 'mark_paid', args: { id: i.txn.id } }; }, 'paid', hold1);
         hold1.then(function () { repaintReview(v); });
       });
+    } else if (kind === 'sug') {
+      // Each card's own button is read, so a suggestion changed on a card is the one that is saved.
+      var picks = [];
+      shown.forEach(function (i) {
+        if (i.kind !== 'confirm' || !state.sug || !state.sug[i.txn.id]) return;
+        var b = v.querySelector('.card[data-id="' + i.txn.id + '"] [data-f-cat]');
+        if (!b) [].slice.call(v.querySelectorAll('.card[data-group]')).forEach(function (g) { if (g.getAttribute('data-group') === payeeKey(i.txn.payee)) b = g.querySelector('[data-group-cat]'); });
+        var cat = b ? b.getAttribute('data-val') : '';
+        if (cat) picks.push({ i: i, cat: cat, grp: (b && b.getAttribute('data-grp')) || groupFor(cat) || '' });
+      });
+      if (!picks.length) { banner('Nothing to confirm. Open Review again and try once more.', true); return; }
+      confirmBox('Confirm ' + picks.length + ' entries with the category shown on each card?', 'Confirm ' + picks.length, function () {
+        var pid = {}; picks.forEach(function (p) { pid[p.i.txn.id] = p; });
+        var gk = {}; picks.forEach(function (p) { gk[payeeKey(p.i.txn.payee)] = true; });
+        var cards = [btn.closest('.card')].concat([].slice.call(v.querySelectorAll('.card[data-id]')).filter(function (c) { return pid[c.getAttribute('data-id')]; }))
+          .concat([].slice.call(v.querySelectorAll('.card[data-group]')).filter(function (c) { return gk[c.getAttribute('data-group')] && c.querySelector('[data-group-cat]').getAttribute('data-val'); }));
+        var hold3 = playDone(cards);
+        applyMany(picks.map(function (p) { return p.i; }), function (i) { var p = pid[i.txn.id]; return { action: 'update_txn', args: { id: i.txn.id, changes: { category: p.cat, category_group: p.grp }, confirm: true } }; }, 'sug', hold3);
+        hold3.then(function () { repaintReview(v); });
+      });
     } else {
       var ready = shown.filter(function (i) { return i.kind === 'confirm' && i.txn.category; });
       var ids = {}; ready.forEach(function (i) { ids[i.txn.id] = true; });
@@ -1165,12 +1210,14 @@
         (o ? '<div class="sub" style="margin-top:6px">Looks the same as one saved at ' + esc(o.timestamp.slice(11, 16)) + ' for ' + rp(o.amount) + '.</div>' : '') +
         '<div class="btnrow"><button class="ghost small" data-act="keep_both" data-id="' + id + '">Keep both</button><button class="primary small" data-act="merge_dup" data-id="' + id + '">Merge into one</button></div>';
     } else if (i.kind === 'pay_now') {
+      var sgp = state.sug && state.sug[t.id];
       h += '<div class="item-top"><div class="p">' + esc(t.payee) + '</div>' + amt + '</div><div class="sub">' + esc(t.account) + ' · ' + esc(t.timestamp.slice(11, 16)) + '. Pay it today to earn miles and avoid interest.</div>' +
-        catBtn(t.category, ' data-f-cat') + '<p class="err" data-err></p>' +
+        catBtn(t.category || (sgp ? sgp.category : ''), ' data-f-cat' + sugAttrs(sgp)) + sugNote(sgp) + '<p class="err" data-err></p>' +
         '<div class="btnrow"><button class="ghost small" data-act="later" data-id="' + id + '">Later</button><button class="primary small" data-act="paid" data-id="' + id + '">I paid it</button></div>';
     } else {
+      var sg = state.sug && state.sug[t.id];
       h += '<div class="item-top"><div class="p">' + esc(t.payee) + '</div>' + amt + '</div><div class="sub">' + esc(when(t.timestamp)) + ' · ' + esc(t.account) + '</div>' +
-        catBtn(t.category, ' data-f-cat') + '<p class="err" data-err></p>' +
+        catBtn(t.category || (sg ? sg.category : ''), ' data-f-cat' + sugAttrs(sg)) + sugNote(sg) + '<p class="err" data-err></p>' +
         '<div class="btnrow">' + (t.type === 'transfer' && (state.apiV || 1) >= 3 ? '<button class="ghost small" data-act="own_transfer" data-id="' + id + '">My own transfer</button>' : '') + '<button class="primary small" data-act="confirm" data-id="' + id + '">Confirm</button></div>';
     }
     return h + '</div>';
