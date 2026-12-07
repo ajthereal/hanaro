@@ -19,7 +19,7 @@ var CACHE_SECONDS = 45;
 var DEFER_AUDIT_ = false, AUDIT_BUF_ = [];
 
 /** Actions that change the Sheet. Only these take the lock. */
-var WRITES_ = { set_plan: 1, remove_plan: 1, plan_paid: 1, set_payee_category: 1, attach_photo: 1, add_held_type: 1, update_txn: 1, add_txn: 1, mark_paid: 1, keep_both: 1, merge_dup: 1, set_balance: 1, set_cap: 1, set_debt: 1, void_txn: 1, restore_txn: 1, set_limit: 1, set_target: 1, set_four_walls: 1, move_money: 1, set_debt_order: 1, set_budget_settings: 1, plan_next_month: 1, batch: 1 };
+var WRITES_ = { set_plan: 1, remove_plan: 1, plan_paid: 1, set_payee_category: 1, attach_photo: 1, add_held_type: 1, update_txn: 1, add_txn: 1, mark_paid: 1, keep_both: 1, merge_dup: 1, set_balance: 1, set_cap: 1, set_debt: 1, void_txn: 1, restore_txn: 1, set_limit: 1, set_target: 1, set_four_walls: 1, move_money: 1, set_debt_order: 1, set_budget_settings: 1, plan_next_month: 1, batch: 1, push_sub: 1, push_test: 1 };
 /** Actions that may travel together in one batch request. */
 var BATCHABLE_ = { set_plan: 1, remove_plan: 1, plan_paid: 1, set_payee_category: 1, attach_photo: 1, add_held_type: 1, update_txn: 1, add_txn: 1, mark_paid: 1, keep_both: 1, merge_dup: 1, set_balance: 1, set_cap: 1, set_debt: 1, void_txn: 1, restore_txn: 1, set_limit: 1, set_target: 1, set_four_walls: 1, move_money: 1, set_debt_order: 1, set_budget_settings: 1, plan_next_month: 1 };
 
@@ -475,6 +475,9 @@ function dispatch_(book, who, req) {
   if (a === 'activity') return { items: activityList_(data_(book, who, req)) };
   if (a === 'categories') return categoriesView_(book, who);
   if (a === 'status') return status_(book, who);
+  if (a === 'push_sub') return pushSub_(book, who, req);
+  if (a === 'push_test') return pushTest_(book, who, req);
+  if (a === 'notifs') return notifsList_(book, who, req);
   if (a === 'payees') return { payees: payeeSummary_(data_(book, who, req).txns, rows_(book, 'Rules')), categories: categoryList_(book) };
   if (a === 'payee_hints') {
     var arch = book.getSheetByName('Archive_YNAB') ? rows_(book, 'Archive_YNAB') : [];

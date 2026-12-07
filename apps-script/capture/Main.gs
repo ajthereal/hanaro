@@ -168,7 +168,7 @@ function captureRun() {
             created_at: nowIso_(), updated_at: nowIso_()
           });
           if (rule && String(rule.auto_confirm).toUpperCase() === 'Y') txRows[txRows.length - 1].flags += (flags.length ? ',' : '') + 'rule:' + rule.rule_id;
-          if (t.txn_type === 'purchase' && status === 'auto') pings.push({ amount: t.idr_amount, orig: (t.orig_currency && t.orig_currency !== 'IDR') ? t.orig_currency + ' ' + Number(t.orig_amount).toFixed(2) : '', account: acc ? acc.account : t.bank, payNow: flags.indexOf('pay_now') !== -1, ms: Date.parse(t.timestamp) });
+          if (t.txn_type === 'purchase' && status === 'auto') pings.push({ id: id, amount: t.idr_amount, orig: (t.orig_currency && t.orig_currency !== 'IDR') ? t.orig_currency + ' ' + Number(t.orig_amount).toFixed(2) : '', account: acc ? acc.account : t.bank, payNow: flags.indexOf('pay_now') !== -1, ms: Date.parse(t.timestamp) });
           ddRows.push({ dedupe_key: key, bank: t.bank, account_last4: t.account_last, bank_ref: t.bank_ref || '', transaction_id: id, created_at: nowIso_() });
           seenKeys[key] = id;
           row.transaction_id = id;
@@ -217,19 +217,13 @@ function recentManualAmounts_(tx) {
   return out;
 }
 
-/** One Telegram message per run. Amounts and account names only, never who it was paid to. */
+/** Push alerts for one run: one per charge, or one summary for many. Amounts and account names only, never who it was paid to. */
 function notifyNew_(tx, pings, failed) {
-  var lines = [];
   if (pings.length) {
     var manual = recentManualAmounts_(tx);
     pings = pings.filter(function (p) { var i = manual.indexOf(Number(p.amount)); if (i !== -1) { manual.splice(i, 1); return false; } return true; });
   }
-  pings.slice(0, 6).forEach(function (p) { lines.push('New charge ' + (p.orig ? p.orig + ' (about ' + rpText_(p.amount) + ')' : rpText_(p.amount)) + ' on ' + p.account + (p.payNow ? ' (pay today)' : '')); });
-  if (pings.length > 6) lines.push('and ' + (pings.length - 6) + ' more');
-  if (failed) lines.push('Could not read ' + failed + ' email' + (failed === 1 ? '' : 's') + '. Check Review in Hanaro.');
-  if (!lines.length) return;
-  if (pings.length) lines.push('Open Hanaro to confirm.');
-  telegram_(lines.join('\n'));
+  planPushes_(pings, failed).forEach(function (n) { push_(n.kind, n.title, n.body, n.url, n.tag, n.txnId); });
 }
 
 /** Rupiah per 1 unit of a foreign currency: the card's last real rate (last 60 days) first, then today's market rate. Never invented; null if neither is found. */

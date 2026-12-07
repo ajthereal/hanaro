@@ -366,3 +366,19 @@ button.card.tap .chev{position:static;font-size:22px;color:var(--muted)}
 
 /* One-tap sorting: the line under a suggested category */
 .sugnote{margin-top:6px;font-size:12px;color:#3F8F86}
+
+/* Push notifications: bell, history list, the charge a tapped alert points at */
+.hright{display:flex;align-items:center;gap:8px}
+#bellBtn{width:40px;height:40px;border-radius:20px}
+.nrow{display:flex;flex-direction:column;gap:5px;width:100%;border:0;border-bottom:1px solid var(--line);background:none;font:inherit;color:var(--text);text-align:left;padding:13px 16px}
+.nrow:last-child{border-bottom:0}
+button.nrow:active{background:#F4FAF8}
+.nrow .nt{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.nrow .nh{font-weight:600;font-size:15px;min-width:0}
+.nrow .nb{font-size:13px;color:var(--muted);line-height:1.45}
+.nrow .nm{font-size:12px;color:var(--muted)}
+.nrow .tag{flex:none}
+.card.ping{animation:pingpulse 1.6s ease 2;box-shadow:0 0 0 2px var(--teal),var(--shadow)}
+@keyframes pingpulse{0%,100%{box-shadow:0 0 0 2px var(--teal),var(--shadow)}50%{box-shadow:0 0 0 7px rgba(11,111,122,.18),var(--shadow)}}
+@media (prefers-reduced-motion:reduce){.card.ping{animation:none}}
+.pushstate{display:flex;align-items:center;gap:8px;font-size:13.5px}

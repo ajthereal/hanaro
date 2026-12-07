@@ -42,7 +42,7 @@
       <div class="avatar" id="avatar" aria-hidden="true"></div>
       <div><div class="tiny muted">Welcome</div><div id="whoName" class="name"></div></div>
     </div>
-    <button id="syncPill" class="pill" aria-label="Refresh">Syncing…</button>
+    <div class="hright"><button id="bellBtn" class="roundx" aria-label="Notifications" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2.2 2.2 0 0 0 4 0"/></svg></button><button id="syncPill" class="pill" aria-label="Refresh">Syncing…</button></div>
   </header>
   <main id="view" aria-live="polite"></main>
 </div>
@@ -143,6 +143,11 @@
 <section id="planNext" class="ovl" hidden role="dialog" aria-modal="true" aria-label="Plan next month">
   <div class="pickhead"><button id="pnBack" class="roundx" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="pickttl" id="planNextTitle">Plan next month</div></div>
   <div id="planNextBody"></div>
+</section>
+
+<section id="notifSheet" class="ovl" hidden role="dialog" aria-modal="true" aria-label="Notifications">
+  <div class="pickhead"><button id="nfBack" class="roundx" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><div class="pickttl">Notifications</div></div>
+  <div id="notifBody"></div>
 </section>
 
 <section id="budSettings" class="ovl" hidden role="dialog" aria-modal="true" aria-label="Budget settings">

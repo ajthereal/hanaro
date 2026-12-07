@@ -234,6 +234,45 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await cy.click('#addBtn'); await cy.waitForSelector('#sheet:not([hidden])'); await cy.click('#accBtn'); await cy.waitForSelector('#picker:not([hidden])');
   ok('Cynthia cannot pick the company account', (await cy.$$('#pickList [data-cat="Bank PT"]')).length === 0);
 
+  // Tapped push alerts: ?txn=<id>, ?review=1&ids=..., the bell history and the Notifications card
+  const NH = ['id', 'time', 'kind', 'title', 'body', 'txn_id', 'url', 'status', 'detail'], stamp = (m) => new Date(Date.now() + 7 * 3600000 - m * 60000).toISOString().slice(0, 19) + '+07:00';
+  S.book.data.Notifs = [NH,
+    ['n_1', stamp(30), 'charge', 'Rp 214.830 on Card A', 'Pay today · tap to categorize', 't_aaaaaaaaaa02', './?txn=t_aaaaaaaaaa02', 'sent', '1 device'],
+    ['n_2', stamp(20), 'charge', 'Rp 86.500 on Card A', 'tap to categorize', 't_aaaaaaaaaa01', './?txn=t_aaaaaaaaaa01', 'sent', '1 device'],
+    ['n_3', stamp(10), 'watchdog', 'Hanaro needs attention', 'Has not synced', '', './?go=status', 'failed', 'No device has notifications on yet.']];
+  const pa = await phone('aj');
+  await pa.goto(base + '/?txn=t_aaaaaaaaaa02'); await pa.waitForSelector('#picker:not([hidden])', { timeout: 8000 }); await sleep(500);
+  ok('a tapped charge opens Review with its card highlighted', (await pa.$$('.card.ping[data-id="t_aaaaaaaaaa02"]')).length === 1);
+  ok('and its category picker is open', (await pa.$$eval('#pickList .pgroup', (e) => e.length)) > 0);
+  await shot(pa, '18-deeplink-picker');
+  await pa.click('#pickList [data-cat="Groceries"]'); await sleep(300);
+  ok('the category picked from the alert lands on that card', (await pa.textContent('.card[data-id="t_aaaaaaaaaa02"] [data-pickbtn] .fv')).trim() === 'Groceries');
+  ok('the link is removed from the address bar', !pa.url().includes('txn='), pa.url());
+  await pa.goto(base + '/?txn=t_aaaaaaaaaa01'); await pa.waitForSelector('#txnEdit:not([hidden])', { timeout: 8000 });
+  ok('an already confirmed charge says so and opens its entry', /Already confirmed/.test(await pa.textContent('#toasts')) && (await pa.textContent('#teSub')).includes('Card A'));
+  await pa.goto(base + '/?txn=t_doesnotexist'); await sleep(1800);
+  ok('a charge that is gone says so plainly', /was not found/.test(await pa.textContent('#toasts')));
+  await pa.goto(base + '/?review=1&ids=t_aaaaaaaaaa03,t_aaaaaaaaaa09'); await sleep(1500);
+  ok('a summary link opens Review', (await pa.getAttribute('#view', 'data-v')) === 'review');
+  ok('with the Unread card first and highlighted', (await pa.$$eval('.card.ping', (e) => e.length)) >= 1 && (await pa.$eval('#view .card[data-id]', (e) => e.getAttribute('data-id'))) === 't_aaaaaaaaaa09');
+  await pa.click('nav [data-go="home"]'); await pa.waitForSelector('#bellBtn:not([hidden])');
+  await pa.click('#bellBtn'); await pa.waitForSelector('#notifSheet:not([hidden]) .nrow'); await sleep(300); await shot(pa, '19-notifications');
+  const nrows = await pa.$$eval('#notifBody .nrow', (e) => e.map((x) => x.textContent));
+  ok('history lists newest first', /needs attention/.test(nrows[0]) && /86\.500/.test(nrows[1]), nrows);
+  ok('history tags a failed send, a Done charge and one that still needs review', /NOT SENT/.test(nrows[0]) && /DONE/.test(nrows[1]) && /NEEDS REVIEW/.test(nrows[2]), nrows);
+  await pa.click('#notifBody .nrow:has-text("86.500")'); await pa.waitForSelector('#txnEdit:not([hidden])', { timeout: 8000 });
+  ok('tapping a history row opens that charge', (await pa.$$('#notifSheet:not([hidden])')).length === 0);
+  await pa.evaluate(() => { document.getElementById('txnEdit').hidden = true; });
+  await pa.goto(base + '/?go=status'); await pa.waitForSelector('#pushHist', { timeout: 8000 }); await sleep(300); await shot(pa, '20-status-notifications');
+  ok('Status shows the Notifications card and says plainly why it cannot be turned on here', /Notifications/.test(await pa.textContent('#view')) && /blocked|Home Screen|cannot show/.test(await pa.textContent('#view')));
+  await pa.click('#pushHist'); await pa.waitForSelector('#notifSheet:not([hidden]) .nrow');
+  ok('History opens from Status too', (await pa.$$('#notifBody .nrow')).length === 3);
+  await pa.click('#nfBack');
+  const cyb = await phone('cynthia'); await cyb.goto(base + '/'); await cyb.waitForSelector('.big .n'); await sleep(300);
+  ok('Cynthia has no bell', await cyb.$eval('#bellBtn', (e) => e.hidden));
+  let cyErr = ''; try { cyErr = await cyb.evaluate(async () => { try { await fetch(localStorage.getItem('hanaro.url'), { method: 'POST', body: JSON.stringify({ key: localStorage.getItem('hanaro.key'), action: 'push_sub', op: 'add', sub: { endpoint: 'https://x.test/a', keys: { p256dh: 'a', auth: 'b' } } }) }).then((r) => r.json()).then((j) => { window.__r = j; }); return window.__r.error; } catch (e) { return String(e); } }); } catch (e) { cyErr = String(e); }
+  ok('the server refuses Cynthia a device', cyErr === 'Only AJ can turn notifications on or off.', cyErr);
+
   // Small phone width
   const sm = await browser.newContext({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
   await sm.addInitScript((c) => { try { localStorage.setItem('hanaro.url', c.url); localStorage.setItem('hanaro.key', c.key); } catch (e) {} }, { url: base + '/exec', key: S.KEYS.aj });

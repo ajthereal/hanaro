@@ -216,7 +216,7 @@
     state.cats = c.categories; state.accounts = c.accounts; state.apiV = c.apiV || 1;
     state.accountsFull = c.accountsFull || c.accounts.map(function (a) { return { account: a, type: '', entity: '' }; });
   }
-  function setWho(u) { if (u) { state.role = u.role; $('whoName').textContent = u.name; $('avatar').textContent = u.name.slice(0, 2).toUpperCase(); } }
+  function setWho(u) { if (u) { state.role = u.role; $('bellBtn').hidden = !(u.role === 'owner' && state.view === 'home'); $('whoName').textContent = u.name; $('avatar').textContent = u.name.slice(0, 2).toUpperCase(); } }
   /** One request brings Home, Review, Activity and the category list. */
   function refresh() {
     return flush().then(function () {
@@ -351,6 +351,7 @@
   };
   var LABELS = { home: 'HOME', budget: 'BUDGET', review: 'REVIEW', activity: 'ACTIVITY', spending: 'SPENDING', status: 'STATUS', accounts: 'ACCOUNT' };
   function renderNav() {
+    $('bellBtn').hidden = !(state.role === 'owner' && state.view === 'home');
     document.querySelectorAll('nav [data-go]').forEach(function (b) {
       var v = b.getAttribute('data-go'), on = state.view === v || (v === 'accounts' && (state.view === 'payees' || state.view === 'status')) || (v === 'activity' && state.view === 'review');
       b.className = on ? 'on' : '';
@@ -1050,7 +1051,7 @@
       var withSug = shown.filter(function (i) { return i.kind === 'confirm' && state.sug[i.txn.id]; });
       var groups = {}, order = [];
       shown.forEach(function (i) {
-        if (i.kind === 'confirm' && !i.txn.category && !state.notSame[i.txn.id]) { var k = payeeKey(i.txn.payee); if (k) { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(i); } }
+        if (i.kind === 'confirm' && !i.txn.category && !state.notSame[i.txn.id] && !isDeep(i.txn.id)) { var k = payeeKey(i.txn.payee); if (k) { if (!groups[k]) { groups[k] = []; order.push(k); } groups[k].push(i); } }
       });
       var grouped = {};
       order.forEach(function (k) { if (groups[k].length >= 2) grouped[k] = true; });
@@ -1059,11 +1060,11 @@
       function ms(i) { var m = Date.parse(i.txn.timestamp); return isNaN(m) ? 0 : m; }
       order.forEach(function (k) { if (grouped[k]) blocks.push({ ms: Math.max.apply(null, groups[k].map(ms)), html: groupCard(k, groups[k]) }); });
       shown.forEach(function (i) {
-        if (i.kind === 'confirm' && !i.txn.category && !state.notSame[i.txn.id] && grouped[payeeKey(i.txn.payee)]) return;
-        blocks.push({ ms: ms(i), html: reviewCard(i) });
+        if (i.kind === 'confirm' && !i.txn.category && !state.notSame[i.txn.id] && !isDeep(i.txn.id) && grouped[payeeKey(i.txn.payee)]) return;
+        blocks.push({ ms: ms(i), top: isDeep(i.txn.id) ? 1 : 0, html: reviewCard(i) });
       });
       blocks.forEach(function (b, n) { b.n = n; });
-      blocks.sort(function (a, b) { return b.ms - a.ms || a.n - b.n; });
+      blocks.sort(function (a, b) { return (b.top || 0) - (a.top || 0) || b.ms - a.ms || a.n - b.n; });
       html += blocks.map(function (b) { return b.html; }).join('');
       if (withSug.length >= 2) html = html.replace('<div class="chips">', '<div class="card sugall"><span class="tag new">ONE TAP</span><div class="item-top"><div class="p">' + withSug.length + ' have a suggested category</div></div><div class="sub">Check the suggestions on the cards below, then confirm them together. You can change any of them later in Activity.</div><div class="btnrow"><button class="primary small" data-bulk="sug">Confirm ' + withSug.length + '</button></div></div><div class="chips">');
       if (ready.length >= 2) html += '<div class="card"><span class="tag new">READY</span><div class="item-top"><div class="p">' + ready.length + ' already have a category</div></div><div class="sub">Looks right? Confirm them all in one tap.</div><div class="btnrow"><button class="primary small" data-bulk="ready">Confirm ' + ready.length + '</button></div></div>';
@@ -1074,6 +1075,7 @@
       v.querySelectorAll('[data-group-go]').forEach(function (b) { b.addEventListener('click', function () { groupAction(b, v, groups); }); });
       v.querySelectorAll('[data-f]').forEach(function (b) { b.addEventListener('click', function () { state.filter = b.getAttribute('data-f'); repaintReview(v); }); });
       v.querySelectorAll('[data-act]').forEach(function (b) { b.addEventListener('click', function () { reviewAction(b, v); }); });
+      applyDeep(v);
     });
   }
   function payeeKey(p) { return String(p || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40); }
@@ -1451,6 +1453,7 @@
       html += '<div class="card"><div class="label">Email sync</div><div class="kv"><span><span class="dot' + (stale ? ' bad' : '') + '"></span>' + (s.lastSync ? 'Last sync ' + esc(ago(s.lastSync)) : 'No sync yet') + '</span></div>' +
         (s.lastSyncError ? '<p class="note" style="color:var(--warn)">Last error: ' + esc(s.lastSyncError) + '</p>' : '') +
         '<div class="kv"><span>Emails I could not read</span><b>' + s.unreadable + '</b></div><div class="kv"><span>Last backup</span><span>' + esc(s.lastBackup ? ago(s.lastBackup) : 'none yet') + '</span></div></div>';
+      if (s.canSetup) html += pushCard();
       html += '<div class="card"><div class="label">Places and payees</div><p class="note">See where you spend and set the default category for each place.</p><button class="ghost small" id="openPlaces">Open places</button></div>';
       html += '<div class="card"><div class="label">Last email from each bank</div>' + (s.senders.length ? s.senders.map(function (x) { return '<div class="kv"><span>' + esc(x.sender) + '</span><span class="muted">' + esc(ago(x.last)) + '</span></div>'; }).join('') : '<p class="note">None yet.</p>') + '</div>';
       if (s.canSetup) {
@@ -1473,6 +1476,7 @@
           })).then(function () { banner(label + ' saved'); render(); }, function (e) { b.disabled = false; err.textContent = e.message; });
         });
       }
+      if (s.canSetup) wirePush(v);
       saver('saveBal', 'data-bal', '[data-err-bal]', 'set_balance', ['account', 'amount'], 'Balances');
       $('openPlaces').addEventListener('click', function () { go('payees'); });
       $('signOut').addEventListener('click', disconnect);
@@ -1948,12 +1952,178 @@
     paintCurrent();
   });
 
+
+  /* ---------- Push alerts: tapped notifications, Notifications settings, history ---------- */
+  var PUSH_KEY = 'BOiW1tblq4i3f9gsEW0Li0tMDPFFoYN-HuFxlf2xSx3Bk8nDBpfdGDuq8_myJcccqa24mXtbJFkd7w_2HB1eucE'; // public key, safe to keep here
+  var DEEP_VIEWS = { home: 1, budget: 1, review: 1, activity: 1, spending: 1, accounts: 1, status: 1 };
+  var deepTimer = null;
+  function isDeep(id) { return !!(state.deep && state.deep.ids.indexOf(id) !== -1); }
+  function cleanIds(list) { return String(list || '').split(',').filter(function (x) { return /^[A-Za-z0-9_-]{1,40}$/.test(x); }).slice(0, 40); }
+  function holdDeep(d) { state.deep = d; clearTimeout(deepTimer); deepTimer = setTimeout(function () { state.deep = null; }, 12000); }
+  /** On the Review screen: lifts the linked cards to the top, highlights them, scrolls to the first and opens its category picker. */
+  function applyDeep(v) {
+    var d = state.deep; if (!d) return;
+    var first = null;
+    d.ids.forEach(function (id) { var c = v.querySelector('[data-id="' + id + '"]'); if (c) { c.classList.add('ping'); if (!first) first = c; } });
+    if (!first || !d.scroll) return;
+    d.scroll = false;
+    first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    var pb = d.pick ? first.querySelector('[data-pickbtn]') : null;
+    d.pick = false;
+    if (pb) setTimeout(function () { pb.click(); }, 450);
+  }
+  /** Runs fn once the newest data has arrived (or could not be fetched, then from the saved copy). */
+  function afterFresh(fn) {
+    var ran = false;
+    function run() { if (ran) return; ran = true; setTimeout(fn, 150); }
+    refresh().then(run, run);
+  }
+  function reviewItem(id) { var c = snap('review'); return c ? c.d.items.filter(function (i) { return i.txn.id === id; })[0] : null; }
+  function openTxnLink(id) {
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) return;
+    holdDeep({ ids: [id], pick: false, scroll: false }); state.filter = 'all'; delete state.later[id];
+    go('review');
+    afterFresh(function () {
+      var it = reviewItem(id), d = state.deep;
+      if (it && d) { d.scroll = true; d.pick = it.kind === 'confirm' || it.kind === 'pay_now'; paintCurrent(); return; }
+      state.deep = null;
+      if (findTxnLocal(id)) { banner('Already confirmed.'); go('activity'); openTxnEdit(id); }
+      else banner('That charge was not found. It may have been merged or removed.', true);
+    });
+  }
+  function openReviewLink(ids) {
+    var list = cleanIds(ids);
+    holdDeep({ ids: list, pick: false, scroll: false }); state.filter = 'all'; list.forEach(function (id) { delete state.later[id]; });
+    go('review');
+    afterFresh(function () { if (state.deep) { state.deep.scroll = true; paintCurrent(); } });
+  }
+  /** A link from a notification: ?txn=<id>, ?review=1&ids=a,b,c or ?go=<screen>. */
+  function openDeep(search) {
+    if (!conf().key || !search) return;
+    var p = {}; String(search).replace(/^\?/, '').split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) { try { p[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} } });
+    ['notifSheet', 'txnEdit', 'picker', 'catSheet', 'budSettings'].forEach(function (x) { $(x).hidden = true; });
+    if (p.txn) openTxnLink(p.txn);
+    else if (p.review) { if (p.ids) openReviewLink(p.ids); else go('review'); }
+    else if (p.go && DEEP_VIEWS[p.go]) go(p.go);
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', function (e) {
+    var u = e.data && e.data.hanaroGo; if (!u) return;
+    try { openDeep(new URL(u, location.href).search); } catch (x) {}
+  });
+
+  function pushEnv() {
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var standalone = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return ios && !standalone ? 'home' : 'none';
+    if (ios && !standalone) return 'home';
+    if (Notification.permission === 'denied') return 'blocked';
+    return 'ok';
+  }
+  var PUSH_MSG = {
+    home: 'Add Hanaro to your Home Screen first: tap Share, then Add to Home Screen. Open Hanaro from that icon and turn notifications on here.',
+    none: 'This browser cannot show notifications. Open Hanaro from its Home Screen icon on your iPhone.',
+    blocked: 'Notifications are blocked for Hanaro. Allow them in the Settings app under Notifications, Hanaro.'
+  };
+  function pushWhy(e) {
+    if (/does not know/.test(e.message)) return 'The server needs its update first. Paste the newest API code and deploy a new version.';
+    return e.message;
+  }
+  function deviceName() { var u = navigator.userAgent; return /iPad/.test(u) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(u) ? 'iPhone' : 'Browser'; }
+  function keyBytes(b64) { var p = '='.repeat((4 - b64.length % 4) % 4), r = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
+  function pushCard() {
+    var k = pushEnv(), on = k === 'ok' && !!LS.get('hanaro.pushep');
+    var h = '<div class="card"><div class="label">Notifications</div><div class="pushstate"><span class="dot' + (on ? '' : ' bad') + '"></span>' + (on ? 'On for this device' : k === 'ok' ? 'Off for this device' : 'Not available here') + '</div>' +
+      '<p class="note">Hanaro tells you about each new bank charge so you can categorize it with one tap. Alerts show amounts and account names only, never who you paid.</p>';
+    if (k !== 'ok') h += '<p class="note" style="color:var(--warn)">' + esc(PUSH_MSG[k]) + '</p>';
+    h += '<div class="btnrow">' + (k === 'ok' && !on ? '<button class="primary small" id="pushOn">Turn on</button>' : '') + (on ? '<button class="ghost small" id="pushTest">Send test</button>' : '') + '<button class="ghost small" id="pushHist">History</button></div>' +
+      (on ? '<button class="link" id="pushOff" style="align-self:flex-start">Turn off</button>' : '') + '<p class="err" data-err-push></p></div>';
+    return h;
+  }
+  function repaintStatus() { var c = snap('status'); if (c && state.view === 'status') paintStatus($('view'), c.d); }
+  function wirePush(v) {
+    var err = v.querySelector('[data-err-push]'), say = function (m) { if (err) err.textContent = m || ''; };
+    if ($('pushHist')) $('pushHist').addEventListener('click', openNotifs);
+    if ($('pushOn')) $('pushOn').addEventListener('click', function () {
+      var b = $('pushOn'); b.disabled = true; say('');
+      pushOn().then(function () { banner('Notifications are on'); repaintStatus(); }, function (e) { b.disabled = false; say(e.message); });
+    });
+    if ($('pushTest')) $('pushTest').addEventListener('click', function () {
+      var b = $('pushTest'); b.disabled = true; say('');
+      api('push_test').then(function () { b.disabled = false; banner('Test sent. It should arrive in a few seconds.'); }, function (e) { b.disabled = false; say(pushWhy(e)); });
+    });
+    if ($('pushOff')) $('pushOff').addEventListener('click', function () {
+      say('');
+      pushOff().then(function () { banner('Notifications are off'); repaintStatus(); }, function (e) { say(e.message); repaintStatus(); });
+    });
+  }
+  function pushOn() {
+    var k = pushEnv();
+    if (k !== 'ok') return Promise.reject(new Error(PUSH_MSG[k]));
+    return Notification.requestPermission().then(function (p) {
+      if (p !== 'granted') throw new Error(p === 'denied' ? PUSH_MSG.blocked : 'Notifications were not allowed. Tap Turn on again and choose Allow.');
+      return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+      return reg.pushManager.getSubscription().then(function (s) {
+        return s || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(PUSH_KEY) }).catch(function (e) { throw new Error('This device could not sign up for notifications (' + String(e && e.message || e).slice(0, 90) + '). Try again from the Home Screen icon.'); });
+      });
+    }).then(function (s) {
+      var j = s.toJSON();
+      return api('push_sub', { op: 'add', sub: { endpoint: j.endpoint, keys: j.keys }, device: deviceName() }).then(function () { LS.set('hanaro.pushep', j.endpoint); }, function (e) { throw new Error('Could not save this device. ' + pushWhy(e)); });
+    });
+  }
+  function pushOff() {
+    return navigator.serviceWorker.getRegistration().then(function (r) { return r ? r.pushManager.getSubscription() : null; }).then(function (s) {
+      if (!s) { LS.del('hanaro.pushep'); return; }
+      var ep = s.endpoint;
+      return s.unsubscribe().then(function () {
+        LS.del('hanaro.pushep');
+        return api('push_sub', { op: 'remove', sub: { endpoint: ep } }).then(function () {}, function (e) { throw new Error('Off on this device, but the server still lists it. ' + pushWhy(e)); });
+      });
+    });
+  }
+
+  function openNotifs() {
+    $('notifSheet').hidden = false; $('notifSheet').scrollTop = 0;
+    $('notifBody').innerHTML = '<p class="note" style="padding:6px 2px">Loading…</p>';
+    api('notifs').then(paintNotifs, function (e) {
+      $('notifBody').innerHTML = '<div class="card"><div class="label">Could not load</div><p class="note">' + esc(e.message) + '</p><button class="ghost small" id="nfRetry">Try again</button></div>';
+      $('nfRetry').addEventListener('click', openNotifs);
+    });
+  }
+  function notifTag(n) {
+    if (n.status !== 'sent') return '<span class="tag unread">NOT SENT</span>';
+    if (n.state === 'done') return '<span class="tag paid">DONE</span>';
+    if (n.state === 'needs_review') return '<span class="tag pay">NEEDS REVIEW</span>';
+    return '';
+  }
+  function paintNotifs(d) {
+    var items = d.items || [], b = $('notifBody'), html = '';
+    if (!d.devices) html += '<div class="card"><div class="label">No device yet</div><p class="note">No device has notifications on. Turn them on in Status, under Notifications.</p></div>';
+    if (!items.length) html += '<div class="card empty">Nothing sent yet. Alerts you get show up here too, so one you swiped away is not lost.</div>';
+    else {
+      html += '<div class="acard">' + items.map(function (n) {
+        var link = /[?&](txn|review|go)=/.test(n.url || '');
+        var inner = '<div class="nt"><span class="nh">' + esc(n.title) + '</span>' + notifTag(n) + '</div>' + (n.body ? '<span class="nb">' + esc(n.body) + '</span>' : '') +
+          '<span class="nm">' + esc(n.time ? when(String(n.time)) : '') + (n.status !== 'sent' && n.detail ? ' · ' + esc(n.detail) : '') + '</span>';
+        return link ? '<button type="button" class="nrow" data-nlink="' + esc(n.url) + '">' + inner + '</button>' : '<div class="nrow">' + inner + '</div>';
+      }).join('') + '</div>';
+    }
+    b.innerHTML = html;
+    b.querySelectorAll('[data-nlink]').forEach(function (r) {
+      r.addEventListener('click', function () { var u = r.getAttribute('data-nlink'), i = u.indexOf('?'); $('notifSheet').hidden = true; if (i > -1) openDeep(u.slice(i)); });
+    });
+  }
+  $('bellBtn').addEventListener('click', openNotifs);
+  $('nfBack').addEventListener('click', function () { $('notifSheet').hidden = true; });
+
   /* ---------- start ---------- */
+  var DEEP = location.search;
+  if (DEEP) history.replaceState(null, '', location.pathname + location.hash);
   function start() {
     $('setup').hidden = true; $('app').hidden = false; $('nav').hidden = false;
     renderNav();
     var t0 = performance.now();
-    E.load().then(function (ok) { if (ok) pushViews(); render(); state.openMs = Math.round(performance.now() - t0); });
+    E.load().then(function (ok) { if (ok) pushViews(); render(); state.openMs = Math.round(performance.now() - t0); if (DEEP) { var q = DEEP; DEEP = ''; openDeep(q); } });
   }
   document.addEventListener('visibilitychange', function () { if (!document.hidden && conf().key && $('sheet').hidden && $('dlg').hidden) { if (queue.length) flush().then(afterWrite); render(); } });
   window.addEventListener('online', function () { state.offline = false; if (conf().key) { flush().then(afterWrite); setPill(); } });
@@ -1973,7 +2143,7 @@
   (function () {
     var y0 = null, pulled = 0, ind = null;
     function top() { return (window.scrollY || document.documentElement.scrollTop || 0) <= 0; }
-    document.addEventListener('touchstart', function (ev) { if (top() && $('sheet').hidden && $('picker').hidden && $('txnEdit').hidden && $('catSheet').hidden && $('moveSheet').hidden && $('planNext').hidden && $('budSettings').hidden && $('dlg').hidden && ev.touches.length === 1) { y0 = ev.touches[0].clientY; pulled = 0; } else y0 = null; }, { passive: true });
+    document.addEventListener('touchstart', function (ev) { if (top() && $('notifSheet').hidden && $('sheet').hidden && $('picker').hidden && $('txnEdit').hidden && $('catSheet').hidden && $('moveSheet').hidden && $('planNext').hidden && $('budSettings').hidden && $('dlg').hidden && ev.touches.length === 1) { y0 = ev.touches[0].clientY; pulled = 0; } else y0 = null; }, { passive: true });
     document.addEventListener('touchmove', function (ev) {
       if (y0 === null) return;
       pulled = ev.touches[0].clientY - y0;

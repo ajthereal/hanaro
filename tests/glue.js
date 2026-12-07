@@ -14,7 +14,8 @@ function makeBook(tabs) {
       setValue: (v) => { while (data[name].length < r) data[name].push([]); data[name][r - 1][c - 1] = v; },
       setValues: (vals) => { vals.forEach((row, i) => { while (data[name].length < r + i) data[name].push([]); row.forEach((v, j) => { data[name][r - 1 + i][c - 1 + j] = v; }); }); }
     }),
-    appendRow: (row) => { data[name].push(row); }
+    appendRow: (row) => { data[name].push(row); },
+    deleteRow: (r) => { data[name].splice(r - 1, 1); }
   });
   return { data, getSheetByName: (n) => (data[n] ? sheet(n) : null), getSpreadsheetTimeZone: () => 'Asia/Jakarta', insertSheet: (n) => { data[n] = [[]]; return sheet(n); } };
 }
@@ -31,6 +32,7 @@ const sb = {
   CacheService: { getScriptCache: () => sb.__cache },
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => sb.__props[k] || null, setProperty: (k, v) => { sb.__props[k] = v; } }) },
   SpreadsheetApp: { openById: () => sb.__book },
+  UrlFetchApp: { fetch: (u, o) => sb.__fetch(u, o) },
   LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
   DriveApp: { getFoldersByName: () => ({ hasNext: () => true, next: () => {
     const put = (where) => (b) => { b.folder = where; files.push(b); return { getId: () => 'file_' + files.length }; };
@@ -46,7 +48,7 @@ sb.__cache = {
 };
 sb.__props = {};
 vm.createContext(sb);
-['Logic.gs', 'Core.gs', 'Api.gs', 'YnabImport.gs', 'Migrate.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8'), sb, { filename: f }));
+['Logic.gs', 'Core.gs', 'Api.gs', 'YnabImport.gs', 'Migrate.gs', 'Push.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8'), sb, { filename: f }));
 const run = (code) => vm.runInContext(code, sb);
 
 let failed = 0;
@@ -244,6 +246,36 @@ const fixes = run('entryFixes_(' + JSON.stringify([
   { id: 'a', _row: 2, category: 'Groceries', txn_type: 'purchase', status: 'confirmed' }, { id: 'b', _row: 3, category: 'Eating out', txn_type: 'purchase', status: 'confirmed' },
   { id: 'c', _row: 4, category: 'Tools', txn_type: 'purchase', status: 'confirmed' }, { id: 'd', _row: 5, category: 'Groceries', txn_type: 'purchase', status: 'void' }]) + ', ' + JSON.stringify(crow) + ')');
 eq('entries keep a category that exists, lose one that does not, and a name in two groups goes to Review', fixes.map((f) => f.id + ':' + (f.clear ? 'clear' : f.group)), ['a:Everyday', 'b:clear', 'c:clear']);
+
+// ---------- Push notifications (API side) ----------
+const subA = { endpoint: 'https://push.example.test/send/abc123', keys: { p256dh: 'pk', auth: 'ak' } };
+const push = (who, req) => { try { return run('pushSub_(book_(), ' + JSON.stringify(who) + ', ' + JSON.stringify(req) + ')'); } catch (e) { return { err: e.userMessage || e.message }; } };
+eq('a partner cannot save a device', push('cynthia', { op: 'add', sub: subA, device: 'iPhone' }), { err: 'Only AJ can turn notifications on or off.' });
+eq('a bad address is refused plainly', push('aj', { op: 'add', sub: { endpoint: 'http://x', keys: subA.keys } }).err, 'This device did not give a valid notification address. Turn notifications on again.');
+eq('the owner saves a device', push('aj', { op: 'add', sub: subA, device: 'iPhone' }), { saved: true });
+eq('saving the same device again adds nothing', [push('aj', { op: 'add', sub: subA, device: 'iPhone' }).existing, sb.__book.data.PushSubs.length], [true, 2]);
+eq('saved device reads back with its keys', run("pushSubsList_(book_())").map((x) => [x.endpoint, x.keys.auth]), [[subA.endpoint, 'ak']]);
+let fetched = null; sb.__fetch = (u, o) => { fetched = { u, body: JSON.parse(o.payload) }; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ sent: 1, gone: [], errors: [] }) }; };
+const testErr = (who) => { try { return run('pushTest_(book_(), ' + JSON.stringify(who) + ', {})'); } catch (e) { return { err: e.userMessage || e.message }; } };
+eq('a partner cannot send the test', testErr('cynthia'), { err: 'Only AJ can send a test notification.' });
+eq('test says plainly when PUSH_URL is missing', testErr('aj').err, 'PUSH_URL is not set in this Apps Script project (Project Settings, Script Properties).');
+eq('the failed test is still written to Notifs', sb.__book.data.Notifs.slice(1).map((r) => [r[2], r[7]]), [['test', 'failed']]);
+sb.__props.PUSH_URL = 'https://push.example.test/fn'; sb.__props.PUSH_SECRET = 'not-a-real-secret';
+eq('test push goes to the saved device with the secret', [testErr('aj').sent, fetched.u, fetched.body.secret, fetched.body.subs.map((x) => x.endpoint)], [1, 'https://push.example.test/fn', 'not-a-real-secret', [subA.endpoint]]);
+eq('sent test is logged once more, never overwritten', sb.__book.data.Notifs.slice(1).map((r) => r[7]), ['failed', 'sent']);
+sb.__fetch = () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ sent: 0, gone: [subA.endpoint], errors: [] }) });
+eq('a device the server says is gone is removed', [testErr('aj').err, sb.__book.data.PushSubs.length], ['reached no device. 1 old device removed', 1]);
+// history: newest first, with whether the charge is sorted
+sb.__book.data.Transactions.push(row({ id: 'w1', date: '2026-12-01', timestamp: iso(-5), txn_type: 'purchase', idr_amount: 20000, account: 'Bank A', payee: 'X', source: 'email', status: 'auto' }));
+const nrow = (id, kind, txn, url, status) => [id, '2026-12-01T10:0' + id.slice(-1) + ':00+07:00', kind, 'T ' + id, 'B', txn, url, status, ''];
+sb.__book.data.Notifs.push(nrow('n_1', 'charge', 'w1', './?txn=w1', 'sent'), nrow('n_2', 'charge', 'gone9', './?txn=gone9', 'sent'), nrow('n_3', 'batch', '', './?review=1&ids=w1,zz', 'sent'), nrow('n_4', 'watchdog', '', './', 'failed'));
+const nl = run("notifsList_(book_(), 'aj', {})");
+eq('history lists newest first', nl.items.slice(0, 4).map((x) => x.id), ['n_4', 'n_3', 'n_2', 'n_1']);
+eq('history marks a charge still waiting, one that is gone, and non-charges', nl.items.slice(0, 4).map((x) => x.state), ['', 'needs_review', '', 'needs_review']);
+sb.__book.data.Transactions.forEach((r) => { if (r[0] === 'w1') r[H.indexOf('status')] = 'confirmed'; });
+eq('history shows Done once the charge is confirmed', run("notifsList_(book_(), 'aj', {})").items.filter((x) => x.id === 'n_1' || x.id === 'n_3').map((x) => x.state), ['done', 'done']);
+eq('a partner cannot read the history', (() => { try { run("notifsList_(book_(), 'cynthia', {})"); } catch (e) { return e.userMessage; } })(), 'Only AJ can see the notification history.');
+eq('removing a device', [push('aj', { op: 'remove', sub: { endpoint: subA.endpoint } }).saved, run('pushSubsList_(book_())').length], [true, 0]);
 
 module.exports = failed;
 if (require.main === module) process.exit(failed ? 1 : 0);

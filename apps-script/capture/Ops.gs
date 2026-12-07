@@ -1,23 +1,10 @@
 /**
- * Hanaro operations: watchdog, evening message, 48-hour auto-confirm for rule matches, nightly backup, Telegram.
+ * Hanaro operations: watchdog, evening message, 48-hour auto-confirm for rule matches, nightly backup. Alerts go out through push_ in Push.gs.
  * Part of the same Apps Script project as Main.gs and Parsers.gs.
  */
 var SILENCE_DAYS = { 'bca@bca.co.id': 14, 'kartukreditbca@bca.co.id': 14, 'creditcard.notification@cimbniaga.co.id': 30, 'jenius_noreply@smbci.com': 30 };
 var STALE_SYNC_HOURS = 2;
 var BACKUP_KEEP_DAYS = 30;
-
-/** Sends a short plain message. Totals only, never merchant names. Failure is logged, never silent. */
-function telegram_(text) {
-  var p = PropertiesService.getScriptProperties();
-  var token = p.getProperty('TELEGRAM_TOKEN'), chat = p.getProperty('TELEGRAM_CHAT');
-  if (!token || !chat) { log_(ss_().getSheetByName('Log'), 'warn', 'Telegram not set up yet, alert not sent', text); return false; }
-  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    payload: JSON.stringify({ chat_id: chat, text: text })
-  });
-  if (res.getResponseCode() !== 200) { log_(ss_().getSheetByName('Log'), 'error', 'Telegram send failed (' + res.getResponseCode() + ')', res.getContentText().slice(0, 200)); return false; }
-  return true;
-}
 
 /** Alert once per problem: tells you when sync stops or a bank has gone quiet. */
 function watchdogRun() {
@@ -45,8 +32,8 @@ function watchdogRun() {
 
   var key = problems.join('|');
   if (key !== (props.getProperty('LAST_ALERT') || '')) {
-    if (problems.length) telegram_('Hanaro needs attention:\n- ' + problems.join('\n- '));
-    else if (props.getProperty('LAST_ALERT')) telegram_('Hanaro is back to normal.');
+    if (problems.length) push_('watchdog', 'Hanaro needs attention', problems.join(' '), './?go=status', 'watchdog', '');
+    else if (props.getProperty('LAST_ALERT')) push_('watchdog', 'Hanaro is back to normal', 'Syncing and bank emails look fine again.', './', 'watchdog', '');
     props.setProperty('LAST_ALERT', key);
   }
 }
@@ -81,24 +68,6 @@ function backupRun() {
   setSummary_(ss_().getSheetByName('Summary'), 'last_backup_ok', nowIso_());
 }
 
-/** Run once after adding TELEGRAM_TOKEN in Script Properties and sending a message in the group. Finds the group and sends a test. */
-function telegramSetup() {
-  var p = PropertiesService.getScriptProperties();
-  var token = p.getProperty('TELEGRAM_TOKEN');
-  if (!token) throw new Error('Add the script property TELEGRAM_TOKEN first (Project Settings, Script Properties).');
-  var res = UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getUpdates', { muteHttpExceptions: true });
-  if (res.getResponseCode() !== 200) throw new Error('Telegram refused the token (' + res.getResponseCode() + '). Check that it was copied in full.');
-  var updates = JSON.parse(res.getContentText()).result || [];
-  var chat = null;
-  updates.forEach(function (u) {
-    var c = (u.message && u.message.chat) || (u.my_chat_member && u.my_chat_member.chat);
-    if (c && (c.type === 'group' || c.type === 'supergroup')) chat = c;
-  });
-  if (!chat) throw new Error('No group found. Send a message in the group that has the bot, then run this again.');
-  p.setProperty('TELEGRAM_CHAT', String(chat.id));
-  if (!telegram_('Hanaro is connected. Alerts will arrive here.')) throw new Error('The group was found but the test message failed. See the Log tab in the Sheet.');
-}
-
 /** Sheets turns "2026-11-09" into a date; read it back as plain text either way. */
 function dayStr_(x) { return x instanceof Date ? Utilities.formatDate(x, 'Asia/Jakarta', 'yyyy-MM-dd') : String(x || ''); }
 
@@ -111,8 +80,8 @@ function eveningSend() {
   var d = dayStr_(v.evening_date);
   if (d !== today || !v.evening_text) {
     log_(book.getSheetByName('Log'), 'warn', 'Evening message not sent: the API project has not written today\'s text', 'evening_date=' + d);
-    telegram_('Hanaro could not prepare tonight\'s summary. Open the app to see where things stand.');
+    push_('evening', 'Hanaro', 'Could not prepare tonight\'s summary. Open the app to see where things stand.', './', 'evening-' + today, '');
     return;
   }
-  if (telegram_(String(v.evening_text))) setSummary_(book.getSheetByName('Summary'), 'evening_sent', today);
+  if (push_('evening', 'Hanaro tonight', String(v.evening_text), './', 'evening-' + today, '')) setSummary_(book.getSheetByName('Summary'), 'evening_sent', today);
 }

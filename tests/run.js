@@ -488,6 +488,22 @@ eq('a much different amount is not paired', L.findMatches_([fx({ id: 'm' }), ban
 eq('an IDR entry still needs the exact amount', L.findMatches_([fx({ id: 'm', orig_currency: 'IDR', flags: '', orig_amount: '' }), bankMail({ id: 'e' })]).length, 0);
 eq('closest foreign amount wins', L.findMatches_([fx({ id: 'm' }), bankMail({ id: 'far', idr_amount: 68000 }), bankMail({ id: 'near', idr_amount: 63000 })]).map((p) => p.email.id), ['near']);
 
+// ---------- Push alert plan (apps-script/capture/Push.gs) ----------
+const pushSb = { console, Date, JSON, Math, Object, Number, String, Array };
+vm.createContext(pushSb);
+['Main.gs', 'Push.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/capture', f), 'utf8'), pushSb, { filename: f }));
+const ping = (id, amount, account, extra) => Object.assign({ id, amount, orig: '', account, payNow: false }, extra || {});
+const one = vm.runInContext('planPushes_', pushSb);
+eq('one charge: one push that opens it', JSON.parse(JSON.stringify(one([ping('t_a1', 20000, 'Card A', { payNow: true })], 0))), [{ kind: 'charge', title: 'Rp 20.000 on Card A', body: 'Pay today · tap to categorize', url: './?txn=t_a1', tag: 't_a1', txnId: 't_a1' }]);
+eq('a charge that is not a card says only tap to categorize', one([ping('t_a2', 1500000, 'Bank A')], 0)[0].body, 'tap to categorize');
+eq('a foreign charge shows both amounts', one([ping('t_a3', 64350, 'Card A', { orig: 'SGD 5.50' })], 0)[0].title, 'SGD 5.50 (about Rp 64.350) on Card A');
+eq('three charges are three pushes', one([ping('a', 1, 'X'), ping('b', 2, 'X'), ping('c', 3, 'X')], 0).length, 3);
+const many = JSON.parse(JSON.stringify(one([ping('a', 1000, 'X', { payNow: true }), ping('b', 2000, 'Y'), ping('c', 3000, 'X'), ping('d', 4000, 'X')], 0)));
+eq('four charges become one summary that opens Review with them', many, [{ kind: 'batch', title: '4 new charges', body: 'Rp 10.000 in total · 1 to pay today · tap to review', url: './?review=1&ids=a,b,c,d', tag: 'batch-a', txnId: '' }]);
+eq('unread emails get their own push to Review', JSON.parse(JSON.stringify(one([], 2))), [{ kind: 'alert', title: 'Could not read 2 emails', body: 'Tap to check them in Review.', url: './?review=1', tag: 'unread', txnId: '' }]);
+eq('nothing new, nothing sent', one([], 0), []);
+eq('no payee ever appears in a push', one([ping('t_z', 5000, 'Card A', { payee: 'Secret Cafe' })], 0).every((n) => JSON.stringify(n).indexOf('Secret') === -1), true);
+
 failed += require('./glue.js');
 failed += require('./core.js');
 failed += require('./budget.js');

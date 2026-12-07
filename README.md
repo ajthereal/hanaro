@@ -39,3 +39,30 @@ The ladder is a pure function in `apps-script/api/Core.gs` (`fillLadder_`, `budg
 are tested in `tests/budget-api.js`. The budget tabs (`Budget`, `BudgetMoves`, `BudgetSettings`, `DebtOrder`) are made the first time they are
 written and are append-only. An older server without them keeps working: the Budget tab then asks for the new Code.gs
 (`node tests/e2e/compat.js`).
+
+## Push alerts (replaces Telegram)
+
+New bank charges, unreadable emails, the watchdog and the evening summary arrive as notifications in the Hanaro Home Screen app,
+on the owner's devices only. Tapping a charge opens Review at that card with its category picker open (a confirmed one opens its entry
+and says "Already confirmed"). Four or more charges in one run become one "N new charges" alert. Alerts show amounts and account
+names only, never who was paid. Home has a bell with the history of every alert and whether its charge is sorted.
+
+How it works: the app saves each device in the Sheet tab `PushSubs` (owner only). The capture project (`apps-script/capture/Push.gs`,
+`push_()`) sends through the same small push server that HQ uses and adds one row per attempt to the tab `Notifs` (never edited;
+a failed send is also written to `Log` with the reason). Both tabs are made the first time they are needed. The API project
+(`apps-script/api/Push.gs`) saves and removes devices, sends the test push and lists `Notifs`.
+
+One-time setup for AJ (iPhone only):
+1. Capture project: Project Settings, Script Properties, add `PUSH_URL` and `PUSH_SECRET`. Use the same values as `HQP_URL` and
+   `HQP_SECRET` at the top of HQ's notify file. Never put them in GitHub.
+2. Capture project: paste the updated `Main.gs` and `Ops.gs` and the new `Push.gs`, save, choose `pushSetup` and Run once.
+   It checks both properties and that the server accepts the secret. (Any error says exactly what to fix.)
+3. API project: add the same two Script Properties `PUSH_URL` and `PUSH_SECRET`, paste the new `Code.gs` (made with
+   `node tools/bundle.js`), choose `pushCheck` and Run once (Google asks to allow connecting to an external service; allow it), then Deploy,
+   Manage deployments, Edit (pencil), Version: New version, Deploy.
+4. Open Hanaro from the Home Screen icon. If it says it was updated, tap Reload. Go to Account, Status, Notifications, Turn on, allow
+   notifications, then Send test. The test also appears in the bell history.
+5. The old Telegram properties (`TELEGRAM_TOKEN`, `TELEGRAM_CHAT`) are no longer used and can be deleted.
+
+If a notification does not arrive: open the bell on Home (or `Notifs` and `Log` in the Sheet). Each attempt has a plain reason,
+for example "No device has notifications on yet" or "PUSH_SECRET is not set".
