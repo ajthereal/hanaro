@@ -2030,22 +2030,23 @@
   }
   function deviceName() { var u = navigator.userAgent; return /iPad/.test(u) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(u) ? 'iPhone' : 'Browser'; }
   function keyBytes(b64) { var p = '='.repeat((4 - b64.length % 4) % 4), r = atob((b64 + p).replace(/-/g, '+').replace(/_/g, '/')), a = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) a[i] = r.charCodeAt(i); return a; }
-  function pushCard() {
+  function pushCard(inSheet) {
     var k = pushEnv(), on = k === 'ok' && !!LS.get('hanaro.pushep');
     var h = '<div class="card"><div class="label">Notifications</div><div class="pushstate"><span class="dot' + (on ? '' : ' bad') + '"></span>' + (on ? 'On for this device' : k === 'ok' ? 'Off for this device' : 'Not available here') + '</div>' +
       '<p class="note">Hanaro tells you about each new bank charge so you can categorize it with one tap. Alerts show amounts and account names only, never who you paid.</p>';
     if (k !== 'ok') h += '<p class="note" style="color:var(--warn)">' + esc(PUSH_MSG[k]) + '</p>';
-    h += '<div class="btnrow">' + (k === 'ok' && !on ? '<button class="primary small" id="pushOn">Turn on</button>' : '') + (on ? '<button class="ghost small" id="pushTest">Send test</button>' : '') + '<button class="ghost small" id="pushHist">History</button></div>' +
+    h += '<div class="btnrow">' + (k === 'ok' && !on ? '<button class="primary small" id="pushOn">Turn on</button>' : '') + (on ? '<button class="ghost small" id="pushTest">Send test</button>' : '') + (inSheet ? '' : '<button class="ghost small" id="pushHist">History</button>') + '</div>' +
       (on ? '<button class="link" id="pushOff" style="align-self:flex-start">Turn off</button>' : '') + '<p class="err" data-err-push></p></div>';
     return h;
   }
   function repaintStatus() { var c = snap('status'); if (c && state.view === 'status') paintStatus($('view'), c.d); }
-  function wirePush(v) {
+  function wirePush(v, after) {
+    after = after || repaintStatus;
     var err = v.querySelector('[data-err-push]'), say = function (m) { if (err) err.textContent = m || ''; };
     if ($('pushHist')) $('pushHist').addEventListener('click', openNotifs);
     if ($('pushOn')) $('pushOn').addEventListener('click', function () {
       var b = $('pushOn'); b.disabled = true; say('');
-      pushOn().then(function () { banner('Notifications are on'); repaintStatus(); }, function (e) { b.disabled = false; say(e.message); });
+      pushOn().then(function () { banner('Notifications are on'); after(); }, function (e) { b.disabled = false; say(e.message); });
     });
     if ($('pushTest')) $('pushTest').addEventListener('click', function () {
       var b = $('pushTest'); b.disabled = true; say('');
@@ -2053,7 +2054,7 @@
     });
     if ($('pushOff')) $('pushOff').addEventListener('click', function () {
       say('');
-      pushOff().then(function () { banner('Notifications are off'); repaintStatus(); }, function (e) { say(e.message); repaintStatus(); });
+      pushOff().then(function () { banner('Notifications are off'); after(); }, function (e) { say(e.message); after(); });
     });
   }
   function pushOn() {
@@ -2085,7 +2086,9 @@
   function openNotifs() {
     $('notifSheet').hidden = false; $('notifSheet').scrollTop = 0;
     $('notifBody').innerHTML = '<p class="note" style="padding:6px 2px">Loading…</p>';
-    api('notifs').then(paintNotifs, function (e) {
+    var c = snap('status'), ctl = c ? Promise.resolve(c.d) : api('status').then(function (s) { save('status', s); return s; });
+    var ctlP = ctl.then(function (s) { return { s: s }; }, function (e) { return { err: e }; });
+    api('notifs').then(function (d) { return ctlP.then(function (x) { paintNotifs(d, x); }); }, function (e) {
       $('notifBody').innerHTML = '<div class="card"><div class="label">Could not load</div><p class="note">' + esc(e.message) + '</p><button class="ghost small" id="nfRetry">Try again</button></div>';
       $('nfRetry').addEventListener('click', openNotifs);
     });
@@ -2096,9 +2099,12 @@
     if (n.state === 'needs_review') return '<span class="tag pay">NEEDS REVIEW</span>';
     return '';
   }
-  function paintNotifs(d) {
+  function paintNotifs(d, x) {
     var items = d.items || [], b = $('notifBody'), html = '';
-    if (!d.devices) html += '<div class="card"><div class="label">No device yet</div><p class="note">No device has notifications on. Turn them on in Status, under Notifications.</p></div>';
+    x = x || {};
+    if (x.err) html += '<div class="card"><div class="label">Notifications</div><p class="err">Could not check whether you can turn notifications on. ' + esc(x.err.message) + '</p></div>';
+    else if (x.s && x.s.canSetup) html += pushCard(true);
+    if (!d.devices) html += '<div class="card"><div class="label">No device yet</div><p class="note">No device has notifications on. Tap Turn on above.</p></div>';
     if (!items.length) html += '<div class="card empty">Nothing sent yet. Alerts you get show up here too, so one you swiped away is not lost.</div>';
     else {
       html += '<div class="acard">' + items.map(function (n) {
@@ -2109,6 +2115,7 @@
       }).join('') + '</div>';
     }
     b.innerHTML = html;
+    if (x.s && x.s.canSetup) wirePush(b, openNotifs);
     b.querySelectorAll('[data-nlink]').forEach(function (r) {
       r.addEventListener('click', function () { var u = r.getAttribute('data-nlink'), i = u.indexOf('?'); $('notifSheet').hidden = true; if (i > -1) openDeep(u.slice(i)); });
     });

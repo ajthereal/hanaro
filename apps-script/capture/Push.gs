@@ -70,7 +70,7 @@ function push_(kind, title, body, url, tag, txnId) {
   try {
     book = ss_();
     var subs = pushSubs_(book), r = null;
-    if (!subs.length) detail = 'No device has notifications on yet. Open Hanaro, Status, Notifications, Turn on.';
+    if (!subs.length) detail = 'No device has notifications on yet. Open Hanaro, tap the bell, then Turn on.';
     else {
       r = pushCall_(subs, String(title).slice(0, 120), String(body).slice(0, 400), url, tag);
       if (r.error) detail = r.error;
@@ -116,7 +116,7 @@ function pushSetup() {
   var check = pushCall_([], 'check', '', './', 'check');
   if (check.error) throw new Error(check.error);
   var subs = pushSubs_(book);
-  if (!subs.length) { Logger.log('Push server accepted the secret. No device has notifications on yet. Open Hanaro, Status, Notifications, Turn on. Then use Send test there.'); return; }
+  if (!subs.length) { Logger.log('Push server accepted the secret. No device has notifications on yet. Open Hanaro, tap the bell, then Turn on. Then use Send test there.'); return; }
   if (!push_('test', 'Hanaro test', 'Push alerts from the capture project work.', './', 'test-' + Date.now(), '')) throw new Error('The test push was not delivered. See the Notifs and Log tabs in the Sheet for the reason.');
   Logger.log('Test push sent to ' + subs.length + ' device' + (subs.length === 1 ? '' : 's') + '.');
 }

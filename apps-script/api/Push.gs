@@ -69,7 +69,7 @@ function pushCheck() {
 function pushTest_(book, who, req) {
   if (ROLES[who] !== 'owner') throw userError_('Only AJ can send a test notification.');
   var subs = pushSubsList_(book), title = 'Hanaro test', body = 'Notifications work on this device.', url = './', status = 'failed', detail = '', r = null;
-  if (!subs.length) detail = 'No device has notifications on yet. Turn them on in Status first.';
+  if (!subs.length) detail = 'No device has notifications on yet. Open Hanaro, tap the bell, then Turn on.';
   else {
     r = pushCall_(subs, title, body, url, 'test-' + Date.now());
     if (r.error) detail = r.error;
