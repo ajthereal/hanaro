@@ -1412,7 +1412,7 @@
     // Saving a new transaction that has a category also confirms it, so it leaves Review.
     var confirm = t.status === 'auto' && !!(te.cat || t.category) && (t.type === 'purchase'), photo = te.photo, id = t.id;
     if (!Object.keys(ch).length && !confirm && !photo) { $('txnEdit').hidden = true; return; }
-    $('txnEdit').hidden = true; banner('Saved');
+    $('txnEdit').hidden = true; if (window.haptic) window.haptic('success'); banner('Saved');
     if (Object.keys(ch).length || confirm) send('update_txn', { id: id, changes: ch, confirm: confirm || undefined }, 'the changes to ' + (t.payee || 'an entry')).then(afterWrite);
     if (photo) send('attach_photo', { id: id, photo: photo }, 'the receipt photo').then(afterWrite);
     paintCurrent();
@@ -1945,7 +1945,7 @@
       var cc = snap('categories'); if (cc) { cc.d.categories = state.cats; save('categories', cc.d); }
       queue.push({ action: 'add_held_type', args: { name: newName }, label: 'the new kind ' + newName });
     }
-    closeAdd(); banner('Saved');
+    closeAdd(); if (window.haptic) window.haptic('success'); banner('Saved');
     var args = { id: id, kind: kind, currency: foreign ? cur : 'IDR', idr_amount: typedIdr || undefined, amount: amt, payee: move ? undefined : payee, category: move ? undefined : cat, account: acct, memo: memo, date: dateVal, at: nowStamp, group: move ? undefined : (state.addGroup || groupFor(cat) || undefined), lat: geo ? geo.lat : null, lng: geo ? geo.lng : null, photo: photo || undefined };
     if (k === 'transfer') args.toAccount = to; if (k === 'payment') args.card = to;
     send('add_txn', args, label).then(afterWrite);

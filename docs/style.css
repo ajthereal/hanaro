@@ -382,3 +382,39 @@ button.nrow:active{background:#F4FAF8}
 @keyframes pingpulse{0%,100%{box-shadow:0 0 0 2px var(--teal),var(--shadow)}50%{box-shadow:0 0 0 7px rgba(11,111,122,.18),var(--shadow)}}
 @media (prefers-reduced-motion:reduce){.card.ping{animation:none}}
 .pushstate{display:flex;align-items:center;gap:8px;font-size:13.5px}
+
+/* ---- Press feedback (press.js adds .is-pressed; see also the haptics there) ---- */
+button,.arow,.nrow,.prow,.prow2,.crow,.hrow,.brow,.fbtn,.chip,.pill,.plcat,.card.tap,.chk,.seg button,summary{
+  touch-action:manipulation;-webkit-touch-callout:none;
+  transition:transform .22s cubic-bezier(.34,1.56,.64,1),background-color .22s ease,filter .22s ease,box-shadow .22s ease,opacity .22s ease}
+.is-pressed{transition-duration:.07s,.07s,.07s,.07s,.07s!important;transition-timing-function:ease-out!important}
+/* Buttons and chips: tint plus a small squeeze */
+button.primary.is-pressed,button.ghost.is-pressed,.pcard button.is-pressed:not(.prow),.sugs button.is-pressed,.pmenu button.is-pressed,.plcat.is-pressed,.chip.is-pressed,.pill.is-pressed,.roundx.is-pressed,.rv.is-pressed,button.addrow.is-pressed,.calgrid button.is-pressed,.calnav.is-pressed,.pin.is-pressed,.toast button.is-pressed{transform:scale(.95);filter:brightness(.93)}
+button.link.is-pressed{opacity:.55}
+/* Rows: a quick tint dip, no movement */
+.arow.is-pressed,.nrow.is-pressed,.prow.is-pressed,.prow2.is-pressed,.crow.is-pressed,.hrow.is-pressed,.brow.is-pressed,.fbtn.is-pressed{background-color:#E4F3EF}
+.field.fbtn.is-pressed{background-color:#EEF7F4}
+/* Home cards that open something */
+.card.tap.is-pressed{transform:scale(.98);filter:brightness(.97)}
+/* Keypad: crisp, instant */
+#keypad button{transition:transform .12s cubic-bezier(.34,1.56,.64,1),background-color .12s ease}
+#keypad button.is-pressed{transform:scale(.94);background:#BFE3EC;transition-duration:0s}
+#keypad button.op.is-pressed{background:#D2D9FF}
+#keypad button.done.is-pressed{background:var(--teal);filter:brightness(.9)}
+/* Floating nav and add button */
+nav button.is-pressed{transform:scale(.88)}
+nav button.add.is-pressed{transform:scale(.84);filter:brightness(.88)}
+nav button.on{animation:navland .34s cubic-bezier(.34,1.56,.64,1)}
+@keyframes navland{from{transform:scale(.82)}to{transform:scale(1)}}
+/* Type switcher */
+.seg button{transition:transform .22s cubic-bezier(.34,1.56,.64,1),background-color .2s ease,color .2s ease,box-shadow .2s ease}
+.seg button.on{animation:segland .24s cubic-bezier(.34,1.56,.64,1)}
+.seg button.is-pressed{transform:scale(.95);background-color:rgba(255,255,255,.55)}
+.seg button.on.is-pressed{background-color:#fff}
+@keyframes segland{from{transform:scale(.9)}to{transform:scale(1)}}
+/* Save and the floating save */
+.savefab.is-pressed{transform:scale(.96);filter:brightness(.92)}
+@media (prefers-reduced-motion:reduce){
+  .is-pressed,nav button.is-pressed,nav button.add.is-pressed,#keypad button.is-pressed,.seg button.is-pressed,.card.tap.is-pressed{transform:none!important}
+  nav button.on,.seg button.on{animation:none}
+}
