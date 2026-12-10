@@ -2,7 +2,7 @@
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const sb = { module: { exports: {} }, console };
 vm.createContext(sb);
-['Logic.gs', 'Core.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8'), sb, { filename: f }));
+['api/Logic.gs', 'api/Core.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script', f), 'utf8'), sb, { filename: f }));
 const C = sb.module.exports;
 let failed = 0;
 function eq(name, got, want) {

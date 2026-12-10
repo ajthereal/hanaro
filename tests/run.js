@@ -372,13 +372,15 @@ const pay = L.payeeSummary_([T({ payee: 'Sate Tegal', idr_amount: 50000, categor
 eq('payee list groups the same place', [pay.length, pay[0].count, pay[0].total, pay[0].category, pay[0].trusted], [1, 2, 110000, 'Eating out', true]);
 eq('evening text', L.eveningText_({ spentToday: 150000, spentTodayCount: 2, toPayCount: 3, toPayTotal: 330000, reviewCount: 5 }).split('\n').length, 4);
 
-// ---------- YNAB import (apps-script/api/YnabImport.gs) ----------
+// ---------- YNAB import (apps-script/oneoff/YnabImport.gs) and payee hints (apps-script/api/Hints.gs) ----------
 const sb3 = { module: { exports: {} }, console };
 vm.createContext(sb3);
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api/Logic.gs'), 'utf8'), sb3);
 sb3.ruleKey = sb3.module.exports.ruleKey;
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api/YnabImport.gs'), 'utf8'), sb3);
-const Y = sb3.module.exports;
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api/Hints.gs'), 'utf8'), sb3);
+const Hn = sb3.module.exports;
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/oneoff/YnabImport.gs'), 'utf8'), sb3);
+const Y = Object.assign({}, Hn, sb3.module.exports);
 const yt = (o) => Object.assign({ date: '2026-08-01', account_id: 'a1', cleared: 'cleared', deleted: false }, o);
 const flat = Y.flattenYnab_('Plan', [
   yt({ id: 't1', amount: -50000000, payee_name: 'Sate Tegal', category_id: 'c1', category_name: 'Eat Out' }),
@@ -488,10 +490,10 @@ eq('a much different amount is not paired', L.findMatches_([fx({ id: 'm' }), ban
 eq('an IDR entry still needs the exact amount', L.findMatches_([fx({ id: 'm', orig_currency: 'IDR', flags: '', orig_amount: '' }), bankMail({ id: 'e' })]).length, 0);
 eq('closest foreign amount wins', L.findMatches_([fx({ id: 'm' }), bankMail({ id: 'far', idr_amount: 68000 }), bankMail({ id: 'near', idr_amount: 63000 })]).map((p) => p.email.id), ['near']);
 
-// ---------- Push alert plan (apps-script/capture/Push.gs) ----------
-const pushSb = { console, Date, JSON, Math, Object, Number, String, Array };
+// ---------- Push alert plan (apps-script/shared/Push.gs) ----------
+const pushSb = { module: { exports: {} }, console, Date, JSON, Math, Object, Number, String, Array };
 vm.createContext(pushSb);
-['Main.gs', 'Push.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/capture', f), 'utf8'), pushSb, { filename: f }));
+['api/Logic.gs', 'capture/Main.gs', 'shared/Push.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script', f), 'utf8'), pushSb, { filename: f }));
 const ping = (id, amount, account, extra) => Object.assign({ id, amount, orig: '', account, payNow: false }, extra || {});
 const one = vm.runInContext('planPushes_', pushSb);
 eq('one charge: one push that opens it', JSON.parse(JSON.stringify(one([ping('t_a1', 20000, 'Card A', { payNow: true })], 0))), [{ kind: 'charge', title: 'Rp 20.000 on Card A', body: 'Pay today · tap to categorize', url: './?txn=t_a1', tag: 't_a1', txnId: 't_a1' }]);
@@ -516,6 +518,7 @@ failed += require('./glue.js');
 failed += require('./core.js');
 failed += require('./budget.js');
 failed += require('./budget-api.js');
+failed += require('./bundle.js');
 failed += require('./engine.js');
 
 console.log(failed ? '\n' + failed + ' FAILED' : '\nAll passed');

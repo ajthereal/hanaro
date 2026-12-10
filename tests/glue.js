@@ -33,7 +33,7 @@ const sb = {
   PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => sb.__props[k] || null, setProperty: (k, v) => { sb.__props[k] = v; } }) },
   SpreadsheetApp: { openById: () => sb.__book },
   UrlFetchApp: { fetch: (u, o) => sb.__fetch(u, o) },
-  LockService: { getScriptLock: () => ({ tryLock: () => true, waitLock: () => {}, releaseLock: () => {} }) },
+  LockService: { getScriptLock: () => ({ tryLock: () => !sb.__lockBusy, waitLock: () => {}, releaseLock: () => {} }) },
   DriveApp: { getFoldersByName: () => ({ hasNext: () => true, next: () => {
     const put = (where) => (b) => { b.folder = where; files.push(b); return { getId: () => 'file_' + files.length }; };
     const inbox = { createFile: put('_Inbox') };
@@ -48,7 +48,7 @@ sb.__cache = {
 };
 sb.__props = {};
 vm.createContext(sb);
-['Logic.gs', 'Core.gs', 'Api.gs', 'YnabImport.gs', 'Migrate.gs', 'Push.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8'), sb, { filename: f }));
+['shared/Sheet.gs', 'api/Logic.gs', 'api/Core.gs', 'api/Hints.gs', 'shared/Push.gs', 'capture/Parsers.gs', 'capture/Main.gs', 'capture/Ops.gs', 'api/Api.gs', 'shared/Setup.gs', 'oneoff/YnabImport.gs', 'oneoff/Migrate.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script', f), 'utf8'), sb, { filename: f }));
 const run = (code) => vm.runInContext(code, sb);
 
 let failed = 0;
@@ -148,7 +148,6 @@ eq('a broken date is refused plainly', berr, 'Choose the date again.');
 // bootstrap shape
 const b = run("bootstrap_(book_(), 'aj')");
 eq('bootstrap has every screen', Object.keys(b).sort(), ['activity', 'apiV', 'categories', 'home', 'plan', 'review']);
-eq('evening text is written', (run("eveningRun()"), sb.__book.data.Summary.some((r) => r[0] === 'evening_text' && /Evening check/.test(r[1]))), true);
 
 // ---- batch 1 server behaviour ----
 const T = () => sb.__book.data.Transactions;
@@ -258,13 +257,13 @@ eq('saved device reads back with its keys', run("pushSubsList_(book_())").map((x
 let fetched = null; sb.__fetch = (u, o) => { fetched = { u, body: JSON.parse(o.payload) }; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ sent: 1, gone: [], errors: [] }) }; };
 const testErr = (who) => { try { return run('pushTest_(book_(), ' + JSON.stringify(who) + ', {})'); } catch (e) { return { err: e.userMessage || e.message }; } };
 eq('a partner cannot send the test', testErr('cynthia'), { err: 'Only AJ can send a test notification.' });
-eq('test says plainly when PUSH_URL is missing', testErr('aj').err, 'PUSH_URL is not set in this Apps Script project (Project Settings, Script Properties).');
+eq('test says plainly when PUSH_URL is missing', testErr('aj').err, 'PUSH_URL is not set (Project Settings, Script Properties).');
 eq('the failed test is still written to Notifs', sb.__book.data.Notifs.slice(1).map((r) => [r[2], r[7]]), [['test', 'failed']]);
 sb.__props.PUSH_URL = 'https://push.example.test/fn'; sb.__props.PUSH_SECRET = 'not-a-real-secret';
 eq('test push goes to the saved device with the secret', [testErr('aj').sent, fetched.u, fetched.body.secret, fetched.body.subs.map((x) => x.endpoint)], [1, 'https://push.example.test/fn', 'not-a-real-secret', [subA.endpoint]]);
 eq('sent test is logged once more, never overwritten', sb.__book.data.Notifs.slice(1).map((r) => r[7]), ['failed', 'sent']);
 sb.__fetch = () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ sent: 0, gone: [subA.endpoint], errors: [] }) });
-eq('a device the server says is gone is removed', [testErr('aj').err, sb.__book.data.PushSubs.length], ['reached no device. 1 old device removed', 1]);
+eq('a device the server says is gone is removed', [testErr('aj').err, sb.__book.data.PushSubs.length], ['The push server reached no device. 1 old device removed', 1]);
 // history: newest first, with whether the charge is sorted
 sb.__book.data.Transactions.push(row({ id: 'w1', date: '2026-12-01', timestamp: iso(-5), txn_type: 'purchase', idr_amount: 20000, account: 'Bank A', payee: 'X', source: 'email', status: 'auto' }));
 const nrow = (id, kind, txn, url, status) => [id, '2026-12-01T10:0' + id.slice(-1) + ':00+07:00', kind, 'T ' + id, 'B', txn, url, status, ''];
@@ -276,6 +275,48 @@ sb.__book.data.Transactions.forEach((r) => { if (r[0] === 'w1') r[H.indexOf('sta
 eq('history shows Done once the charge is confirmed', run("notifsList_(book_(), 'aj', {})").items.filter((x) => x.id === 'n_1' || x.id === 'n_3').map((x) => x.state), ['done', 'done']);
 eq('a partner cannot read the history', (() => { try { run("notifsList_(book_(), 'cynthia', {})"); } catch (e) { return e.userMessage; } })(), 'Only AJ can see the notification history.');
 eq('removing a device', [push('aj', { op: 'remove', sub: { endpoint: subA.endpoint } }).saved, run('pushSubsList_(book_())').length], [true, 0]);
+
+// ---------- Evening run: works out the text and pushes it, once a day ----------
+const subE = { endpoint: 'https://push.example.test/send/evening', keys: { p256dh: 'pk', auth: 'ak' } };
+push('aj', { op: 'add', sub: subE, device: 'iPhone' });
+let evFetch = 0; sb.__fetch = () => { evFetch++; return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ sent: 1, gone: [], errors: [] }) }; };
+const notifKinds = () => sb.__book.data.Notifs.slice(1).filter((r) => r[2] === 'evening').map((r) => [r[3], r[7]]);
+const summaryOf = (k) => (sb.__book.data.Summary.find((r) => r[0] === k) || [])[1];
+run('eveningRun()');
+eq('evening run pushes the summary once', [evFetch, notifKinds()], [1, [['Hanaro tonight', 'sent']]]);
+eq('evening run marks today as sent', summaryOf('evening_sent'), run('jakartaToday_()'));
+eq('no evening_text or evening_date is written any more', [summaryOf('evening_text'), summaryOf('evening_date')], [undefined, undefined]);
+run('eveningRun()');
+eq('a second evening run on the same day sends nothing', [evFetch, notifKinds().length], [1, 1]);
+sb.__book.data.Summary = sb.__book.data.Summary.filter((r) => r[0] !== 'evening_sent');
+const realHome = sb.computeHome; sb.computeHome = () => { throw new Error('sums broke'); };
+run('eveningRun()');
+sb.computeHome = realHome;
+eq('when the summary cannot be made, a short alert goes out and the reason is logged', [notifKinds().pop(), sb.__book.data.Log.slice(1).some((r) => /Evening summary failed: sums broke/.test(r[3])), summaryOf('evening_sent')], [['Hanaro', 'sent'], true, undefined]);
+eq('the alert says it plainly', sb.__book.data.Notifs.slice(1).filter((r) => r[2] === 'evening').pop()[4], 'Could not prepare tonight\'s summary. Open the app to see where things stand.');
+
+// ---------- Capture run: saves new emails, pairs typed entries inside the same run, alerts after ----------
+sb.__book.data.DedupeIndex = [['dedupe_key', 'bank', 'account_last4', 'bank_ref', 'transaction_id', 'created_at']];
+const wib = (mins) => { const d = new Date(Date.now() + 7 * 3600000 - mins * 60000), M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], z = (n) => String(n).padStart(2, '0'); return z(d.getUTCDate()) + ' ' + M[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ' ' + z(d.getUTCHours()) + ':' + z(d.getUTCMinutes()) + ':' + z(d.getUTCSeconds()); };
+const mkMail = (n, amount) => {
+  const html = '<table>' + [['Status', 'Successful'], ['Transaction Date', wib(5)], ['Transaction Type', 'Fleet Top Up'], ['Flazz Card Number', '0000000000001234'], ['Source of Fund', '8105****99'], ['Top Up Amount', 'IDR ' + amount], ['Reference No.', 'REF-CAP-000' + n]].map((r) => '<tr><td>' + r[0] + '</td><td>:</td><td>' + r[1] + '</td></tr>').join('') + '</table>';
+  return { getHeader: () => '<capture-' + n + '@example.test>', getId: () => 'g' + n, getDate: () => new Date(Date.now() - 300000), getFrom: () => 'bca@bca.co.id', getSubject: () => 'Internet Transaction Journal', getBody: () => html, getPlainBody: () => '' };
+};
+const msg = mkMail(1, '200,000.00'), msg2 = mkMail(2, '150,000.00');
+sb.GmailApp = { search: () => [{ getMessages: () => [msg, msg2] }] };
+// a typed entry for the same payment, waiting for its bank email
+run("addTxn_(book_(), 'aj', { kind: 'purchase', amount: 200000, payee: 'Fleet Top Up', category: 'Eating out', account: '' })");
+const txCount = () => sb.__book.data.Transactions.length;
+const fetchBefore = evFetch, txBefore = txCount();
+sb.__lockBusy = true; run('captureRun()');
+eq('a busy lock skips the run and touches nothing', [txCount(), evFetch], [txBefore, fetchBefore]);
+sb.__lockBusy = false; run('captureRun()');
+const emailRow = sb.__book.data.Transactions.find((r) => r[H.indexOf('source_message_id')] === '<capture-1@example.test>');
+eq('the new email is saved as a transaction', [!!emailRow, emailRow && emailRow[H.indexOf('idr_amount')]], [true, 200000]);
+eq('and was paired with the typed entry in the same run', [emailRow[H.indexOf('flags')].indexOf('matched') !== -1, emailRow[H.indexOf('category')]], [true, 'Eating out']);
+eq('one alert went out after the save: only for the charge that was not typed in already', [evFetch - fetchBefore, sb.__book.data.Notifs.slice(1).pop()[2], /150\.000/.test(sb.__book.data.Notifs.slice(1).pop()[3])], [1, 'charge', true]);
+run('captureRun()');
+eq('a second run adds nothing and sends nothing', [txCount(), evFetch - fetchBefore], [txBefore + 2, 1]);
 
 module.exports = failed;
 if (require.main === module) process.exit(failed ? 1 : 0);

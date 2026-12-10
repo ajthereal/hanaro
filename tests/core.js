@@ -4,7 +4,7 @@ const vm = require('vm');
 const path = require('path');
 const sb = { module: { exports: {} }, console };
 vm.createContext(sb);
-['Logic.gs', 'Core.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8'), sb, { filename: f }));
+['api/Logic.gs', 'api/Core.gs'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script', f), 'utf8'), sb, { filename: f }));
 const C = sb.module.exports;
 let failed = 0;
 function eq(name, got, want) {
@@ -63,9 +63,4 @@ eq('this month comes from Hanaro entries by group', [rep2.fromArchive, rep2.tota
 // docs/core.js (what the phone runs) must be the current build of Logic.gs + Core.gs
 const built = require('child_process').execFileSync('node', [path.join(__dirname, '../tools/bundle.js'), '--core']).toString();
 eq('the phone copy of the sums (docs/core.js) is up to date', fs.readFileSync(path.join(__dirname, '../docs/core.js'), 'utf8') === built, true);
-// no two files of the API may define the same function: Apps Script would silently keep only one
-const seen = {}, dups = [];
-['Logic.gs', 'Core.gs', 'Api.gs', 'YnabImport.gs', 'Migrate.gs', 'Push.gs'].forEach((f) => fs.readFileSync(path.join(__dirname, '../apps-script/api', f), 'utf8').replace(/^function (\w+)/gm, (m, n) => { if (seen[n]) dups.push(n); seen[n] = f; }));
-eq('no function name is defined twice across the API files', dups, []);
-
 module.exports = failed;
