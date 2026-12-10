@@ -1,6 +1,6 @@
 /**
- * Hanaro API (Apps Script project B). No Gmail access. Serves the app as a web app.
- * Needs Logic.gs in the same project.
+ * Hanaro API: the web app the phone calls (doGet, doPost) and every action behind it.
+ * Uses the Sheet helpers in shared/Sheet.gs and the pure sums in Logic.gs and Core.gs.
  * Requests are POST with a text/plain JSON body: { key, action, ...args }.
  * Keys are never stored, only their SHA-256 hashes (Script Properties). Roles are enforced here, not in the app.
  *
@@ -9,7 +9,6 @@
  * Errors that a person can fix carry a plain message. Anything else is marked retry so the app keeps the
  * change on the phone and sends it again instead of throwing it away.
  */
-var SHEET_ID = 'PASTE_SHEET_ID_HERE';   // set once in the pasted copy, never committed
 var ROLES = { aj: 'owner', cynthia: 'partner' };
 var NAMES = { aj: 'AJ', cynthia: 'Cynthia', system: 'Hanaro (auto)' };
 var MAX_FAILS = 10;
@@ -23,74 +22,11 @@ var WRITES_ = { set_plan: 1, remove_plan: 1, plan_paid: 1, set_payee_category: 1
 /** Actions that may travel together in one batch request. */
 var BATCHABLE_ = { set_plan: 1, remove_plan: 1, plan_paid: 1, set_payee_category: 1, attach_photo: 1, add_held_type: 1, update_txn: 1, add_txn: 1, mark_paid: 1, keep_both: 1, merge_dup: 1, set_balance: 1, set_cap: 1, set_debt: 1, void_txn: 1, restore_txn: 1, set_limit: 1, set_target: 1, set_four_walls: 1, move_money: 1, set_debt_order: 1, set_budget_settings: 1, plan_next_month: 1 };
 
-function book_() { return SpreadsheetApp.openById(SHEET_ID); }
-
-function nowIso_(tz) { return Utilities.formatDate(new Date(), tz || 'Asia/Jakarta', "yyyy-MM-dd'T'HH:mm:ssXXX"); }
-function jakartaToday_() { return Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd'); }
-
 /** The day the person is living in. A phone abroad sends its own date; anything more than a day from Jakarta is ignored. */
 function todayFor_(req) {
   var jak = jakartaToday_(), t = String((req && req.today) || '');
   if (/^\d{4}-\d{2}-\d{2}$/.test(t) && !isNaN(Date.parse(t + 'T00:00:00Z')) && Math.abs(daysBetween_(jak, t)) <= 1) return t;
   return jak;
-}
-
-/* ---------- reading the Sheet ---------- */
-
-function cellOut_(c, tz) { return (c instanceof Date) ? Utilities.formatDate(c, tz, "yyyy-MM-dd'T'HH:mm:ssXXX") : c; }
-
-/** Every row of a tab as objects keyed by header. n > 0 reads only the newest n rows (one call for the header, one for the rows). */
-function rowsFrom_(book, name, n) {
-  var sh = book.getSheetByName(name);
-  if (!sh) throw new Error('The Sheet has no tab called ' + name + '.');
-  var tz = book.getSpreadsheetTimeZone(), h, v, first = 2;
-  if (!n) {
-    v = sh.getDataRange().getValues();
-    if (v.length < 2) return [];
-    h = v[0]; v = v.slice(1);
-  } else {
-    var last = sh.getLastRow(), cols = sh.getLastColumn();
-    if (last < 2 || cols < 1) return [];
-    h = sh.getRange(1, 1, 1, cols).getValues()[0];
-    first = (last - 1 > n) ? last - n + 1 : 2;
-    v = sh.getRange(first, 1, last - first + 1, cols).getValues();
-  }
-  // A date cell comes back as a Date whose midnight depends on the time zones involved, which can land on the day before.
-  // The text the Sheet shows for a date-only column is always right, so use that for the day columns.
-  var dayCol = {}, nrows = v.length;
-  h.forEach(function (k, j) {
-    if (/(^|_)date($|_)/.test(String(k)) && nrows > 0) {
-      var shown = sh.getRange(first, j + 1, nrows, 1).getDisplayValues();
-      dayCol[j] = shown;
-    }
-  });
-  return v.map(function (r, i) {
-    var o = { _row: first + i };
-    h.forEach(function (k, j) {
-      var shown = dayCol[j] ? dayCol[j][i][0] : '';
-      o[k] = (r[j] instanceof Date && /^\d{4}-\d{2}-\d{2}$/.test(shown)) ? shown : cellOut_(r[j], tz);
-    });
-    return o;
-  });
-}
-function rows_(book, name) { return rowsFrom_(book, name, 0); }
-function rowsTail_(book, name, n) { return rowsFrom_(book, name, n); }
-
-/** One column of a tab from row 2 down, as an array. Used for totals that must cover every row, not just the newest. */
-function column_(sh, header) {
-  var last = sh.getLastRow(), cols = sh.getLastColumn();
-  if (last < 2) return [];
-  var h = sh.getRange(1, 1, 1, cols).getValues()[0], i = h.indexOf(header);
-  if (i < 0) return [];
-  return sh.getRange(2, i + 1, last - 1, 1).getValues().map(function (r) { return r[0]; });
-}
-
-function append_(book, name, objs) {
-  if (!objs.length) return;
-  var sh = book.getSheetByName(name);
-  var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
-  var out = objs.map(function (o) { return h.map(function (k) { return o[k] === undefined ? '' : o[k]; }); });
-  sh.getRange(sh.getLastRow() + 1, 1, out.length, h.length).setValues(out);
 }
 
 /** Audit entries wait in memory during a write and are saved together at the end, so a change costs one extra write, not one per field. */
@@ -102,10 +38,6 @@ function audit_(book, who, action, tab, rowId, field, before, after) {
 function flushAudit_(book) {
   var buf = AUDIT_BUF_; AUDIT_BUF_ = [];
   if (buf.length) append_(book, 'Audit', buf);
-}
-
-function log_(book, level, message, detail) {
-  append_(book, 'Log', [{ timestamp: nowIso_(), component: 'api', level: level, message: message, detail: detail || '' }]);
 }
 
 function sha_(s) {
@@ -349,12 +281,6 @@ function sync_(book, who, req) {
 
 /** Every row of a tab that may not exist yet (the budget tabs are made the first time they are written). */
 function optRows_(book, name) { return book.getSheetByName(name) ? rows_(book, name) : []; }
-
-function ensureTab_(book, name, headers) {
-  var sh = book.getSheetByName(name);
-  if (!sh) { sh = book.insertSheet(name); sh.getRange(1, 1, 1, headers.length).setValues([headers]); }
-  return sh;
-}
 
 /**
  * The budget writes: set a category target, mark Four Walls, move money, pin the debt order, save the budget settings and save
@@ -953,41 +879,6 @@ function reconcile_(book, who) {
     if (mv('category') && mv('txn_type') === 'purchase') learnRule_(book, p.email.payee, mv('category'), mv('bucket'));
   });
   return pairs.length;
-}
-
-/** Trigger, every 5 minutes: pair typed entries with bank emails that arrived afterwards. */
-function reconcileRun() {
-  var lock = LockService.getScriptLock();
-  if (!lock.tryLock(10000)) return;
-  var book = book_();
-  DEFER_AUDIT_ = true;
-  try { if (reconcile_(book, 'system')) bump_(); } catch (e) { try { log_(book, 'error', 'Matching failed: ' + e.message, String(e.stack || '')); } catch (e2) {} }
-  finally { try { flushAudit_(book); } finally { DEFER_AUDIT_ = false; lock.releaseLock(); } }
-}
-
-function setSummary_(book, key, value) {
-  var sh = book.getSheetByName('Summary'), rows = sh.getDataRange().getValues();
-  for (var i = 1; i < rows.length; i++) if (rows[i][0] === key) { sh.getRange(i + 1, 2, 1, 2).setValues([[value, nowIso_()]]); return; }
-  sh.appendRow([key, value, nowIso_()]);
-}
-
-/** Trigger, every evening: writes the message the capture script sends to Telegram. */
-function eveningRun() {
-  var book = book_();
-  try {
-    var d = data_(book, 'aj', {});
-    setSummary_(book, 'evening_text', eveningText_(computeHome(d)));
-    setSummary_(book, 'evening_date', d.today);
-  } catch (e) { try { log_(book, 'error', 'Evening summary failed: ' + e.message, String(e.stack || '')); } catch (e2) {} throw e; }
-}
-
-/** Run once from the editor after pasting. Replaces this project's triggers. */
-function setupTriggers() {
-  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('reconcileRun').timeBased().everyMinutes(5).create();
-  ScriptApp.newTrigger('eveningRun').timeBased().atHour(20).everyDays(1).create();
-  eveningRun();
-  DriveApp.getRootFolder(); // asks for Drive permission once, used for receipt photos
 }
 
 /** Defaults for a place: the next bank email from it gets this category (trusted straight away). */

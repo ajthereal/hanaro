@@ -1,6 +1,6 @@
 /**
  * Hanaro app logic. Pure functions, no Google services, so the same file runs in
- * Apps Script (project B) and in the Node tests (tests/run.js).
+ * Apps Script and in the Node tests (tests/run.js).
  * Inputs are plain row objects keyed by the Sheet headers. Dates are ISO strings.
  */
 

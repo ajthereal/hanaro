@@ -1,6 +1,6 @@
 /**
  * Hanaro core: the sums behind the three main screens (spending, bank balances, cards).
- * Pure functions, no Google services and no browser calls, so the same file runs in Apps Script (project B),
+ * Pure functions, no Google services and no browser calls, so the same file runs in Apps Script,
  * on the phone (docs/core.js is built from Logic.gs + this file by tools/bundle.js) and in the Node tests.
  * Needs the helpers in Logic.gs (num_, dayOf_, countsAsSpend_, brandOf_, ...).
  */

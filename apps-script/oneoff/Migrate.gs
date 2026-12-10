@@ -1,5 +1,5 @@
 /**
- * One-time move to Hanaro v2 (run migrateToV2 from the Apps Script editor, after pasting the new API code).
+ * One-time move to Hanaro v2. Already run, so it is NOT in the bundle. To run it again, paste it (with YnabImport.gs) into the Hanaro project as extra files, then run migrateToV2 from the editor.
  * - Categories become exactly the groups and categories in YNAB. The old Categories tab is kept as Categories_old.
  * - New columns are added where needed. Nothing is deleted. Every step is written to the Audit tab.
  * - Payee rules are rebuilt from the YNAB history with the new categories. The old Rules tab is kept as Rules_old.
