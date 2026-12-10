@@ -15,11 +15,14 @@ function planPushes_(pings, failed) {
   var out = [];
   if (pings.length >= PUSH_BATCH_AT_) {
     var ids = pings.map(function (p) { return p.id; }).slice(0, PUSH_IDS_MAX_), total = pings.reduce(function (a, p) { return a + Number(p.amount || 0); }, 0), pay = pings.filter(function (p) { return p.payNow; }).length;
-    out.push({ kind: 'batch', title: pings.length + ' new charges', body: rpText_(total) + ' in total' + (pay ? ' · ' + pay + ' to pay today' : '') + ' · tap to review', url: './?review=1&ids=' + ids.join(','), tag: 'batch-' + ids[0], txnId: '' });
+    var byWho = {}, whoOrder = [];
+    pings.forEach(function (p) { var w = p.who || 'Shared'; if (!byWho[w]) { byWho[w] = 0; whoOrder.push(w); } byWho[w]++; });
+    var split = whoOrder.length > 1 || (whoOrder[0] && whoOrder[0] !== 'Shared') ? ' (' + whoOrder.map(function (w) { return w + ' ' + byWho[w]; }).join(', ') + ')' : '';
+    out.push({ kind: 'batch', title: pings.length + ' new charges' + split, body: rpText_(total) + ' in total' + (pay ? ' · ' + pay + ' to pay today' : '') + ' · tap to review', url: './?review=1&ids=' + ids.join(','), tag: 'batch-' + ids[0], txnId: '' });
   } else {
     pings.forEach(function (p) {
       var amt = p.orig ? p.orig + ' (about ' + rpText_(p.amount) + ')' : rpText_(p.amount);
-      out.push({ kind: 'charge', title: amt + ' on ' + p.account, body: (p.payNow ? 'Pay today · ' : '') + 'tap to categorize', url: './?txn=' + p.id, tag: p.id, txnId: p.id });
+      out.push({ kind: 'charge', title: (p.who ? p.who + ': ' : '') + amt + ' on ' + p.account, body: p.unknown ? 'Card not in Accounts yet, so whose it is is unknown · tap to categorize' : (p.payNow ? 'Pay today · ' : '') + 'tap to categorize', url: './?txn=' + p.id, tag: p.id, txnId: p.id });
     });
   }
   if (failed) out.push({ kind: 'alert', title: 'Could not read ' + failed + ' email' + (failed === 1 ? '' : 's'), body: 'Tap to check ' + (failed === 1 ? 'it' : 'them') + ' in Review.', url: './?review=1', tag: 'unread', txnId: '' });

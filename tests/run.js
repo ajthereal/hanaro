@@ -502,6 +502,14 @@ const many = JSON.parse(JSON.stringify(one([ping('a', 1000, 'X', { payNow: true 
 eq('four charges become one summary that opens Review with them', many, [{ kind: 'batch', title: '4 new charges', body: 'Rp 10.000 in total · 1 to pay today · tap to review', url: './?review=1&ids=a,b,c,d', tag: 'batch-a', txnId: '' }]);
 eq('unread emails get their own push to Review', JSON.parse(JSON.stringify(one([], 2))), [{ kind: 'alert', title: 'Could not read 2 emails', body: 'Tap to check them in Review.', url: './?review=1', tag: 'unread', txnId: '' }]);
 eq('nothing new, nothing sent', one([], 0), []);
+eq('a charge shows whose card it is first', one([ping('t_w1', 241000, 'Card B', { who: 'Person B' })], 0)[0].title, 'Person B: Rp 241.000 on Card B');
+eq('a shared account shows no name', one([ping('t_w2', 5000, 'Bank A', { who: '' })], 0)[0].title, 'Rp 5.000 on Bank A');
+eq('a card missing from Accounts says so', one([ping('t_w3', 5000, 'BCA ...0000', { unknown: true })], 0)[0].body, 'Card not in Accounts yet, so whose it is is unknown · tap to categorize');
+eq('a summary splits the count by person', one([ping('a', 1, 'X', { who: 'Person A' }), ping('b', 2, 'X', { who: 'Person A' }), ping('c', 3, 'Y', { who: 'Person B' }), ping('d', 4, 'Z')], 0)[0].title, '4 new charges (Person A 2, Person B 1, Shared 1)');
+const wl = vm.runInContext('whoLabel_', pushSb);
+eq('owner label: one person', wl({ owner: 'Person A', entity: 'Household' }), 'Person A');
+eq('owner label: shared account is blank', wl({ owner: 'Person A + Person B', entity: 'Household' }), '');
+eq('owner label: company account', wl({ owner: 'Co', entity: 'PT' }), 'PT AHU');
 eq('no payee ever appears in a push', one([ping('t_z', 5000, 'Card A', { payee: 'Secret Cafe' })], 0).every((n) => JSON.stringify(n).indexOf('Secret') === -1), true);
 
 failed += require('./glue.js');

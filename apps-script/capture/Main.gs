@@ -63,6 +63,14 @@ function accountFor_(accounts, t) {
   return null;
 }
 
+/** Whose charge, for the push: the account's owner. A shared account (e.g. "AJ + Cynthia") gives no name, since the email cannot tell who paid. */
+function whoLabel_(acc) {
+  if (!acc) return '';
+  if (String(acc.entity || '') === 'PT') return 'PT AHU';
+  var o = String(acc.owner || '').trim();
+  return (o && o.indexOf('+') === -1 && o !== 'TBD') ? o : '';
+}
+
 function ruleKey_(s) {
   return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -168,7 +176,7 @@ function captureRun() {
             created_at: nowIso_(), updated_at: nowIso_()
           });
           if (rule && String(rule.auto_confirm).toUpperCase() === 'Y') txRows[txRows.length - 1].flags += (flags.length ? ',' : '') + 'rule:' + rule.rule_id;
-          if (t.txn_type === 'purchase' && status === 'auto') pings.push({ id: id, amount: t.idr_amount, orig: (t.orig_currency && t.orig_currency !== 'IDR') ? t.orig_currency + ' ' + Number(t.orig_amount).toFixed(2) : '', account: acc ? acc.account : t.bank, payNow: flags.indexOf('pay_now') !== -1, ms: Date.parse(t.timestamp) });
+          if (t.txn_type === 'purchase' && status === 'auto') pings.push({ id: id, amount: t.idr_amount, orig: (t.orig_currency && t.orig_currency !== 'IDR') ? t.orig_currency + ' ' + Number(t.orig_amount).toFixed(2) : '', account: acc ? acc.account : t.bank + ' ...' + (t.account_last || '?'), who: whoLabel_(acc), unknown: !acc, payNow: flags.indexOf('pay_now') !== -1, ms: Date.parse(t.timestamp) });
           ddRows.push({ dedupe_key: key, bank: t.bank, account_last4: t.account_last, bank_ref: t.bank_ref || '', transaction_id: id, created_at: nowIso_() });
           seenKeys[key] = id;
           row.transaction_id = id;
