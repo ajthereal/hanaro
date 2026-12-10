@@ -1,6 +1,5 @@
 /**
- * Hanaro operations: watchdog, evening message, 48-hour auto-confirm for rule matches, nightly backup. Alerts go out through push_ in Push.gs.
- * Part of the same Apps Script project as Main.gs and Parsers.gs.
+ * Hanaro operations: watchdog, evening summary, 48-hour auto-confirm for rule matches, nightly backup. Alerts go out through push_ in Push.gs.
  */
 var SILENCE_DAYS = { 'bca@bca.co.id': 14, 'kartukreditbca@bca.co.id': 14, 'creditcard.notification@cimbniaga.co.id': 30, 'jenius_noreply@smbci.com': 30 };
 var STALE_SYNC_HOURS = 2;
@@ -8,8 +7,8 @@ var BACKUP_KEEP_DAYS = 30;
 
 /** Alert once per problem: tells you when sync stops or a bank has gone quiet. */
 function watchdogRun() {
-  var book = ss_(), props = PropertiesService.getScriptProperties();
-  var summary = readTab_(book.getSheetByName('Summary'));
+  var book = book_(), props = PropertiesService.getScriptProperties();
+  var summary = rows_(book, 'Summary');
   var lastOk = null;
   summary.forEach(function (r) { if (r.key === 'last_sync_ok') lastOk = new Date(r.value); });
   var problems = [];
@@ -17,7 +16,7 @@ function watchdogRun() {
   else if ((Date.now() - lastOk.getTime()) > STALE_SYNC_HOURS * 3600 * 1000) problems.push('Hanaro has not synced for over ' + STALE_SYNC_HOURS + ' hours. Last good sync: ' + Utilities.formatDate(lastOk, 'Asia/Jakarta', 'd MMM HH:mm') + '.');
 
   var latest = {};
-  readTab_(book.getSheetByName('Inbox_Raw')).forEach(function (r) {
+  rows_(book, 'Inbox_Raw').forEach(function (r) {
     if (r.parse_status === 'ignored') return;
     var s = String(r.sender).toLowerCase();
     var addr = (s.match(/[\w.\-]+@[\w.\-]+/) || [s])[0];
@@ -40,11 +39,11 @@ function watchdogRun() {
 
 /** Rows matched by a Rule with auto_confirm = Y become confirmed after 48 hours. Guessed ones wait for a person. */
 function autoConfirmRun() {
-  var book = ss_(), sh = book.getSheetByName('Transactions');
+  var book = book_(), sh = book.getSheetByName('Transactions');
   var v = sh.getDataRange().getValues();
   if (v.length < 2) return;
   var h = v[0], iStatus = h.indexOf('status'), iFlags = h.indexOf('flags'), iCreated = h.indexOf('created_at'), iUpd = h.indexOf('updated_at'), iId = h.indexOf('id');
-  var audit = book.getSheetByName('Audit'), changed = [];
+  var changed = [];
   for (var i = 1; i < v.length; i++) {
     if (v[i][iStatus] !== 'auto' || String(v[i][iFlags]).indexOf('rule:') === -1) continue;
     if ((Date.now() - new Date(v[i][iCreated]).getTime()) < 48 * 3600 * 1000) continue;
@@ -52,7 +51,7 @@ function autoConfirmRun() {
     sh.getRange(i + 1, iUpd + 1).setValue(nowIso_());
     changed.push({ timestamp: nowIso_(), who: 'system', action: 'auto_confirm', tab: 'Transactions', row_id: v[i][iId], field: 'status', before: 'auto', after: 'confirmed' });
   }
-  appendObjects_(audit, changed);
+  append_(book, 'Audit', changed);
 }
 
 /** Nightly dated copy into the Drive folder "Hanaro Backups"; copies older than 30 days are removed. */
@@ -65,23 +64,27 @@ function backupRun() {
   var cutoff = Date.now() - BACKUP_KEEP_DAYS * 86400000;
   var files = folder.getFiles();
   while (files.hasNext()) { var f = files.next(); if (f.getDateCreated().getTime() < cutoff) f.setTrashed(true); }
-  setSummary_(ss_().getSheetByName('Summary'), 'last_backup_ok', nowIso_());
+  setSummary_(book_(), 'last_backup_ok', nowIso_());
 }
 
-/** Sheets turns "2026-11-09" into a date; read it back as plain text either way. */
-function dayStr_(x) { return x instanceof Date ? Utilities.formatDate(x, 'Asia/Jakarta', 'yyyy-MM-dd') : String(x || ''); }
+/** Sheets turns "2026-11-09" into a date; read it back as plain text (the day only) either way. */
+function dayStr_(x) { return x instanceof Date ? Utilities.formatDate(x, 'Asia/Jakarta', 'yyyy-MM-dd') : String(x || '').slice(0, 10); }
 
-/** Evening message. The API project writes the text at about 20:00; this sends it once per day. */
-function eveningSend() {
-  var book = ss_(), summary = readTab_(book.getSheetByName('Summary')), v = {};
-  summary.forEach(function (r) { v[r.key] = r.value; });
-  var today = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd');
-  if (dayStr_(v.evening_sent) === today) return;
-  var d = dayStr_(v.evening_date);
-  if (d !== today || !v.evening_text) {
-    log_(book.getSheetByName('Log'), 'warn', 'Evening message not sent: the API project has not written today\'s text', 'evening_date=' + d);
+/**
+ * Trigger, every evening: works out tonight's summary and pushes it, once per day.
+ * If it cannot be worked out, the reason goes to the Log tab and a short alert is pushed instead.
+ */
+function eveningRun() {
+  var book = book_(), today = jakartaToday_(), v = {};
+  rows_(book, 'Summary').forEach(function (r) { v[r.key] = r.value; });
+  if (dayStr_(v.evening_sent) === today) return; // already sent today
+  var text;
+  try {
+    text = eveningText_(computeHome(data_(book, 'aj', {})));
+  } catch (e) {
+    try { log_(book, 'error', 'Evening summary failed: ' + e.message, String(e.stack || ''), 'capture'); } catch (e2) {}
     push_('evening', 'Hanaro', 'Could not prepare tonight\'s summary. Open the app to see where things stand.', './', 'evening-' + today, '');
     return;
   }
-  if (push_('evening', 'Hanaro tonight', String(v.evening_text), './', 'evening-' + today, '')) setSummary_(book.getSheetByName('Summary'), 'evening_sent', today);
+  if (push_('evening', 'Hanaro tonight', text, './', 'evening-' + today, '')) setSummary_(book, 'evening_sent', today);
 }
